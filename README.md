@@ -1,22 +1,22 @@
 # @tandabill/langgraph-tandahbs-trust-guard
 
-Standalone LangGraph trust guard for TandaHBS v3.6.1. Pure Node 22+ ESM, zero runtime dependencies, optional @langchain/langgraph peer dependency.
+Standalone LangGraph trust guard for TandaHBS v3.6.2. Pure Node 22+ ESM, zero runtime dependencies, optional @langchain/langgraph peer dependency.
 
 ## Install
-### Hardened HTTPS Release Tarball (v3.6.1)
+### Hardened HTTPS Release Tarball (v3.6.2)
 
 For air-gapped or integrity-verified installs, use the signed release tarball:
 
 ```bash
-# 1. Download the immutable v3.6.1 tarball
-curl -fsSL https://github.com/FluxNimbusAi/langgraph-tandahbs-trust-guard/releases/download/v3.6.1/tandabill-langgraph-tandahbs-trust-guard-3.6.1.tgz -o tandabill-langgraph-tandahbs-trust-guard-3.6.1.tgz
+# 1. Download the immutable v3.6.2 tarball
+curl -fsSL https://github.com/FluxNimbusAi/langgraph-tandahbs-trust-guard/releases/download/v3.6.2/tandabill-langgraph-tandahbs-trust-guard-3.6.2.tgz -o tandabill-langgraph-tandahbs-trust-guard-3.6.2.tgz
 
 # 2. Verify SHA-256 checksum
-sha256sum tandabill-langgraph-tandahbs-trust-guard-3.6.1.tgz
+sha256sum tandabill-langgraph-tandahbs-trust-guard-3.6.2.tgz
 # Expected: 81c065beb5d7c19a930266931e887e2b2a7e9cb4cf1d78e1d946e9fe30affb3d
 
 # 3. Install from local tarball
-npm install ./tandabill-langgraph-tandahbs-trust-guard-3.6.1.tgz
+npm install ./tandabill-langgraph-tandahbs-trust-guard-3.6.2.tgz
 ```
 
 ```bash
