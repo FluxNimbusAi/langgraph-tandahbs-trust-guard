@@ -1,0 +1,30 @@
+{
+  "name": "@tandabill/langgraph-tandahbs-trust-guard",
+  "version": "3.6.1",
+  "type": "module",
+  "main": "src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/tool.test.mjs"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FluxNimbusAi/langgraph-tandahbs-trust-guard.git"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@langchain/langgraph": "*"
+  },
+  "peerDependenciesMeta": {
+    "@langchain/langgraph": {
+      "optional": true
+    }
+  }
+}
