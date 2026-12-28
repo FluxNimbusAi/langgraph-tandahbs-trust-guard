@@ -1,4 +1,4 @@
-// tandahbs-trust-guard v3.6.2: pure Node 22+ ESM, zero external npm deps
+// tandahbs-trust-guard v3.6.3: pure Node 22+ ESM, zero external npm deps
 // Whitepaper v3.6: 17 theorems, 50 proofs, KZN-WP27-001 through KZN-WP27-017
 // Challenge registry: 22 challenges = 17 KZN-WP27 + 5 KZN-START-001 through KZN-START-005
 
@@ -19,10 +19,9 @@ const MCP_ENDPOINT = "https://fluxnimbusai.com/mcp";
 const THEOREM_COUNT = 17;
 const PROOF_COUNT = 50;
 const CHALLENGE_COUNT = 22; // 17 KZN-WP27-001..017 + 5 KZN-START-001..005
-const VERSION = "3.6.2";
-const TARBALL = "tandabill-langgraph-tandahbs-trust-guard-3.6.2.tgz";
-const TARBALL_BYTES = 66293;
-const TARBALL_SHA256 = "632e80be3e5fd899f9c3b552cace95c4d0d0e1be4198c762d3d39b379f4d3cf1";
+const VERSION = "3.6.3";
+const TARBALL = "tandabill-langgraph-tandahbs-trust-guard-3.6.3.tgz";
+// SHA-256 published on GitHub Release v3.6.3 page; see README.md for v3.6.1/v3.6.2 checksums.
 
 const RATIFIED_ATTESTERS = Object.freeze([
     "0x9a59fd7274084429fa11ea5575c509a7682062b3",
@@ -308,6 +307,37 @@ function parseEip712BigInt(val, signed) {
     throw new TypeError("parseEip712BigInt: unsupported type " + typeof val);
 }
 
+// Parse strict unsigned integer with bit width enforcement (0 <= v < 2^bitWidth).
+// Accepts bigint, non-negative safe-integer number, or digit/0x hex string.
+export function parseStrictUint256(value, bitWidth = 256) {
+    let v;
+    if (typeof value === "bigint") {
+        v = value;
+    } else if (typeof value === "number") {
+        if (!Number.isSafeInteger(value) || value < 0) {
+            throw new RangeError("parseStrictUint256: must be a non-negative safe integer");
+        }
+        v = BigInt(value);
+    } else if (typeof value === "string") {
+        const t = value.trim();
+        if (/^\d+$/.test(t)) {
+            v = BigInt(t);
+        } else if (/^0x[0-9a-fA-F]+$/.test(t)) {
+            v = BigInt(t);
+        } else {
+            throw new TypeError("parseStrictUint256: unsupported string format");
+        }
+    } else {
+        throw new TypeError("parseStrictUint256: unsupported type " + typeof value);
+    }
+
+    const max = 1n << BigInt(bitWidth);
+    if (v < 0n || v >= max) {
+        throw new RangeError("parseStrictUint256: value out of range for uint" + bitWidth);
+    }
+    return v;
+}
+
 function encodeValue(type, value) {
     if (type === "string") {
         return keccak256(new TextEncoder().encode(String(value)));
@@ -325,13 +355,14 @@ function encodeValue(type, value) {
     }
     if (/^uint(\d+)$/.test(type)) {
         const size = parseInt(type.slice(4), 10);
-        let v = parseEip712BigInt(value, false);
-        if (v < 0n) throw new Error("encodeValue: negative uint");
+        let v = parseStrictUint256(value, size);
         return v.toString(16).padStart(64, "0");
     }
     if (/^int(\d+)$/.test(type)) {
         const size = parseInt(type.slice(3), 10);
-        let v = parseEip712BigInt(value, false);
+        let v = parseEip712BigInt(value, true);
+        const half = 1n << BigInt(size - 1);
+        if (v < -half || v >= half) throw new RangeError("encodeValue: int" + size + " overflow");
         if (v < 0n) {
             // two's complement for negative ints
             const mask = (1n << 256n) - 1n;
@@ -424,6 +455,149 @@ export function recoverTrustAttestationV2Signer(envelope) {
 }
 
 
+
+// Covenant payee binding types (EIP-712 struct for USDC covenant permits).
+export const COVENANT_PAYEE_PERMIT_V1_TYPES = Object.freeze([
+    { name: "nodePayTo", type: "address" },
+    { name: "epochId", type: "uint32" },
+    { name: "covenantChain480Wld", type: "address" },
+    { name: "prevEpochZapTxHash", type: "bytes32" },
+    { name: "expiresAt", type: "uint40" }
+]);
+
+// Compute EIP-712 digest for covenant payee permit.
+// Domain: name="TandaCovenantBinding", version="1", chainId=480, verifyingContract=covenantChain480Wld.
+export function computeCovenantPayeePermitDigest(domain, message) {
+    const types = { CovenantPayeePermitV1: COVENANT_PAYEE_PERMIT_V1_TYPES };
+    const digestBytes = computeEip712Digest(domain, "CovenantPayeePermitV1", types, message);
+    let hex = "0x";
+    for (let i = 0; i < 32; i++) {
+        hex += digestBytes[i].toString(16).padStart(2, "0");
+    }
+    return hex;
+}
+
+// Verify covenant pay-to binding with three modes: phase1_ratified_signer, chain480_wld_covenant, usdc_covenant_permit.
+export function verifyCovenantPayToBinding(acceptEntry, issuerKeysMeta = {}, opts = {}) {
+    if (!acceptEntry || typeof acceptEntry !== "object") {
+        return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+    }
+
+    const network = acceptEntry.network;
+    const symbol = acceptEntry.symbol;
+    const address = acceptEntry.address;
+    const payTo = acceptEntry.payTo;
+
+    // Reject non-canonical assets or missing payTo.
+    if (!network || !symbol || !address || !payTo) {
+        return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+    }
+
+    const canonicalAsset = CANONICAL_ASSETS.find(a => a.network === network && a.symbol === symbol && a.address.toLowerCase() === address.toLowerCase());
+    if (!canonicalAsset) {
+        return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+    }
+
+    // Check rejected attester prefix on payTo.
+    const payToLower = payTo.toLowerCase();
+    for (const prefix of REJECTED_ATTESTER_PREFIXES) {
+        if (payToLower.startsWith(prefix)) {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+    }
+
+    const activeCovenant = (issuerKeysMeta.covenantChain480Wld || opts.covenantChain480Wld || null);
+    const activeCovenantLower = activeCovenant ? activeCovenant.toLowerCase() : null;
+
+    // Phase-1 Epoch 1: no active covenant, require payTo in ratified signers.
+    if (!activeCovenant) {
+        const ratifiedSigners = issuerKeysMeta.ratifiedSigners || RATIFIED_ATTESTERS;
+        if (!ratifiedSigners.includes(payToLower)) {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+        return { ok: true, mode: "phase1_ratified_signer" };
+    }
+
+    // Post-deploy WLD covenant: payTo must equal activeCovenant.
+    if (network === "eip155:480" && symbol === "WLD") {
+        if (payToLower !== activeCovenantLower) {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+        return { ok: true, mode: "chain480_wld_covenant" };
+    }
+
+    // Post-deploy USDC covenant: require valid permit signature.
+    if (symbol === "USDC") {
+        const permit = acceptEntry.extra?.tandahbs?.covenant_payee_permit;
+        if (!permit || typeof permit !== "object") {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+
+        const msg = permit.message;
+        const sig = permit.signature;
+        if (!msg || typeof msg !== "object" || !sig || typeof sig !== "string") {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+
+        if (msg.nodePayTo?.toLowerCase() !== payToLower) {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+        if (msg.covenantChain480Wld?.toLowerCase() !== activeCovenantLower) {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+
+        const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000);
+        if (!(Number(msg.expiresAt) > nowSec)) {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+
+        if (!/^0x[0-9a-fA-F]{130}$/.test(sig)) {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+
+        const domain = {
+            name: "TandaCovenantBinding",
+            version: "1",
+            chainId: 480,
+            verifyingContract: activeCovenant
+        };
+
+        try {
+            const digestHex = computeCovenantPayeePermitDigest(domain, msg);
+            const digestBytes = new Uint8Array(32);
+            for (let i = 0; i < 32; i++) {
+                digestBytes[i] = parseInt(digestHex.substr(2 + i * 2, 2), 16);
+            }
+
+            const hex = sig.slice(2);
+            const r = BigInt("0x" + hex.slice(0, 64));
+            const s = BigInt("0x" + hex.slice(64, 128));
+            const v = BigInt("0x" + hex.slice(128, 130));
+
+            const recoveredSigner = ecrecover(digestBytes, r, s, v);
+            if (!recoveredSigner) {
+                return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+            }
+
+            const ratifiedSigners = issuerKeysMeta.ratifiedSigners || RATIFIED_ATTESTERS;
+            if (!ratifiedSigners.includes(recoveredSigner.toLowerCase())) {
+                return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+            }
+
+            for (const prefix of REJECTED_ATTESTER_PREFIXES) {
+                if (recoveredSigner.toLowerCase().startsWith(prefix)) {
+                    return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+                }
+            }
+
+            return { ok: true, mode: "usdc_covenant_permit", signer: recoveredSigner };
+        } catch (e) {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+    }
+
+    return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+}
 
 function buildTheoremRegistry() {
     const registry = {};
@@ -851,4 +1025,4 @@ export function verifyCheckpointReceiptChain(receipts) {
     return { valid: true, reason: "chain_verified" };
 }
 
-export { SUPPORTED_CHAINS, CANONICAL_ASSETS, SESSION_LEASE_MS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, VERSION, TARBALL, TARBALL_BYTES, TARBALL_SHA256, buildTheoremRegistry, buildChallengeRegistry, validateChain };
+export { SUPPORTED_CHAINS, CANONICAL_ASSETS, SESSION_LEASE_MS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, VERSION, TARBALL, buildTheoremRegistry, buildChallengeRegistry, validateChain };
