@@ -1,0 +1,324 @@
+import { describe, it } from "node:test";
+import assert from "node:assert";
+import { createLangGraphTandaTools, createTrustGatedConditionalEdge, createTrustCheckpointReceiptNode, verifyCheckpointReceiptChain, SUPPORTED_CHAINS, CANONICAL_ASSETS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES } from "../src/index.mjs";
+
+describe("tandahbs-trust-guard v3.6.1 baseline", () => {
+    it("createLangGraphTandaTools returns correct structure", () => {
+        const tools = createLangGraphTandaTools();
+        assert.strictEqual(tools.name, "tandahbs-trust-guard");
+        assert.strictEqual(tools.version, "3.6.1");
+        assert.strictEqual(tools.supportedChains.length, 6);
+        assert.deepStrictEqual(tools.supportedChains, [480, 8453, 1, 137, 42161, 10]);
+        assert.strictEqual(tools.canonicalAssets.length, 7);
+        assert.strictEqual(tools.tools.length, 12);
+        assert.strictEqual(tools.mcpEndpoint, MCP_ENDPOINT);
+    });
+
+    it("canonical assets have chainTier 3 and x402 format", () => {
+        const tools = createLangGraphTandaTools();
+        for (const asset of tools.canonicalAssets) {
+            assert.strictEqual(asset.chainTier, 3);
+            assert.ok(asset.address.startsWith("0x"));
+            assert.ok(["USDC", "WLD"].includes(asset.symbol));
+        }
+    });
+
+    it("theorem registry has 17 sealed theorems", () => {
+        const tools = createLangGraphTandaTools();
+        const theoremKeys = Object.keys(tools.theoremRegistry);
+        assert.strictEqual(theoremKeys.length, 17);
+        for (const key of theoremKeys) {
+            assert.strictEqual(tools.theoremRegistry[key].status, "sealed");
+        }
+    });
+
+    it("challenge registry has 22 challenges", () => {
+        const tools = createLangGraphTandaTools();
+        const challengeKeys = Object.keys(tools.challengeRegistry);
+        assert.strictEqual(challengeKeys.length, 22);
+    });
+
+    it("validateChain accepts supported chains", () => {
+        const tools = createLangGraphTandaTools();
+        for (const chainId of SUPPORTED_CHAINS) {
+            assert.strictEqual(tools.validateChain(chainId), true);
+        }
+    });
+
+    it("validateChain rejects unsupported chains", () => {
+        const tools = createLangGraphTandaTools();
+        assert.throws(() => tools.validateChain(999), /Unsupported eip155 chain/);
+    });
+
+    it("scrubZeroBalancePoT zeroes potScore for zero balance", () => {
+        const tools = createLangGraphTandaTools();
+        const events = [{ balance: 0, potScore: 10 }, { balance: 100, potScore: 5 }];
+        const scrubbed = tools.scrubZeroBalancePoT(events);
+        assert.strictEqual(scrubbed[0].potScore, 0);
+        assert.strictEqual(scrubbed[0].scrubbed, true);
+        assert.strictEqual(scrubbed[1].potScore, 5);
+        assert.strictEqual(scrubbed[1].scrubbed, false);
+    });
+
+    it("verifyZeroBalanceDerivative passes when d(PoT)/d(Balance)==0", () => {
+        const tools = createLangGraphTandaTools();
+        const events = [{ balance: 0, potScore: 0 }, { balance: 50, potScore: 3 }];
+        assert.strictEqual(tools.verifyZeroBalanceDerivative(events), true);
+    });
+
+    it("selftest returns ok with correct counts", async () => {
+        const tools = createLangGraphTandaTools();
+        const result = await tools.selftest();
+        assert.strictEqual(result.ok, true);
+        assert.strictEqual(result.chains, 6);
+        assert.strictEqual(result.assets, 7);
+        assert.strictEqual(result.tools, 12);
+        assert.strictEqual(result.theorems, 17);
+        assert.strictEqual(result.proofs, 50);
+        assert.strictEqual(result.challenges, 22);
+    });
+});
+
+describe("trust-gated conditional edge", () => {
+    it("returns allow for valid wallet with good standing", async () => {
+        const mockFetch = async (url, opts) => {
+            return {
+                ok: true,
+                json: async () => ({
+                    jsonrpc: "2.0",
+                    result: { quarantined: false, score: 0.8, band: "verified" }
+                })
+            };
+        };
+        const edge = createTrustGatedConditionalEdge({ fetchFn: mockFetch });
+        const state = { wallet: "0x123...", slice: 100 };
+        const result = await edge(state);
+        assert.strictEqual(result, "allow");
+    });
+
+    it("returns quarantine for quarantined wallet", async () => {
+        const mockFetch = async (url, opts) => {
+            return {
+                ok: true,
+                json: async () => ({
+                    jsonrpc: "2.0",
+                    result: { quarantined: true, score: 0.5, band: "verified" }
+                })
+            };
+        };
+        const edge = createTrustGatedConditionalEdge({ fetchFn: mockFetch });
+        const state = { wallet: "0x123...", slice: 100 };
+        const result = await edge(state);
+        assert.strictEqual(result, "quarantine");
+    });
+
+    it("returns require_human_gate when slice exceeds cap", async () => {
+        const mockFetch = async (url, opts) => {
+            return {
+                ok: true,
+                json: async () => ({
+                    jsonrpc: "2.0",
+                    result: { quarantined: false, score: 0.8, band: "verified" }
+                })
+            };
+        };
+        const edge = createTrustGatedConditionalEdge({ fetchFn: mockFetch, sliceCap: 1000 });
+        const state = { wallet: "0x123...", slice: 2000 };
+        const result = await edge(state);
+        assert.strictEqual(result, "require_human_gate");
+    });
+
+    it("fails closed to quarantine on network error", async () => {
+        const mockFetch = async (url, opts) => {
+            throw new Error("Network failure");
+        };
+        const edge = createTrustGatedConditionalEdge({ fetchFn: mockFetch });
+        const state = { wallet: "0x123...", slice: 100 };
+        const result = await edge(state);
+        assert.strictEqual(result, "quarantine");
+    });
+
+    it("fails closed to quarantine on missing wallet", async () => {
+        const mockFetch = async (url, opts) => {
+            return { ok: true, json: async () => ({}) };
+        };
+        const edge = createTrustGatedConditionalEdge({ fetchFn: mockFetch });
+        const state = { slice: 100 };
+        const result = await edge(state);
+        assert.strictEqual(result, "quarantine");
+    });
+});
+
+describe("trust checkpoint receipt node", () => {
+    it("accepts valid attestation with canonical assets", async () => {
+        const node = createTrustCheckpointReceiptNode();
+        const state = {
+            threadId: "thread-1",
+            checkpointId: "checkpoint-1",
+            step: 1,
+            attestation: {
+                assets: CANONICAL_ASSETS,
+                issuer: "0x9a59fD7274084429fA11EA5575C509a7682062B3",
+                ttlSeconds: 200,
+                expiresAt: Date.now() + 100000
+            }
+        };
+        const result = await node(state);
+        assert.strictEqual(result.admissible, true);
+        assert.strictEqual(result.reason, "valid");
+        assert.ok(result.receipt.receiptSha256);
+    });
+
+    it("rejects expired attestation", async () => {
+        const node = createTrustCheckpointReceiptNode();
+        const state = {
+            threadId: "thread-1",
+            checkpointId: "checkpoint-1",
+            step: 1,
+            attestation: {
+                assets: CANONICAL_ASSETS,
+                issuer: "0x9a59fD7274084429fA11EA5575C509a7682062B3",
+                ttlSeconds: 200,
+                expiresAt: Date.now() - 10000
+            }
+        };
+        const result = await node(state);
+        assert.strictEqual(result.admissible, false);
+        assert.strictEqual(result.reason, "expired");
+    });
+
+    it("rejects burned attester prefix", async () => {
+        const node = createTrustCheckpointReceiptNode();
+        const state = {
+            threadId: "thread-1",
+            checkpointId: "checkpoint-1",
+            step: 1,
+            attestation: {
+                assets: CANONICAL_ASSETS,
+                issuer: "0x3da1fe" + "a".repeat(58),
+                ttlSeconds: 200,
+                expiresAt: Date.now() + 100000
+            }
+        };
+        const result = await node(state);
+        assert.strictEqual(result.admissible, false);
+        assert.strictEqual(result.reason, "burned_attester");
+    });
+
+    it("rejects non-canonical asset", async () => {
+        const node = createTrustCheckpointReceiptNode();
+        const fakeAsset = { network: "eip155:999", symbol: "FAKE", address: "0xdeadbeef", decimals: 18, chainTier: 3 };
+        const state = {
+            threadId: "thread-1",
+            checkpointId: "checkpoint-1",
+            step: 1,
+            attestation: {
+                assets: [...CANONICAL_ASSETS.slice(0, 6), fakeAsset],
+                issuer: "0x9a59fD7274084429fA11EA5575C509a7682062B3",
+                ttlSeconds: 200,
+                expiresAt: Date.now() + 100000
+            }
+        };
+        const result = await node(state);
+        assert.strictEqual(result.admissible, false);
+        assert.strictEqual(result.reason, "non_canonical_asset");
+    });
+
+    it("rejects TTL exceeding 300 seconds", async () => {
+        const node = createTrustCheckpointReceiptNode();
+        const state = {
+            threadId: "thread-1",
+            checkpointId: "checkpoint-1",
+            step: 1,
+            attestation: {
+                assets: CANONICAL_ASSETS,
+                issuer: "0x9a59fD7274084429fA11EA5575C509a7682062B3",
+                ttlSeconds: 400,
+                expiresAt: Date.now() + 500000
+            }
+        };
+        const result = await node(state);
+        assert.strictEqual(result.admissible, false);
+        assert.strictEqual(result.reason, "ttl_exceeded");
+    });
+});
+
+describe("receipt chain verification", () => {
+    it("verifies valid genesis and sequential links", async () => {
+        const node = createTrustCheckpointReceiptNode();
+        const receipts = [];
+        
+        for (let i = 1; i <= 3; i++) {
+            const state = {
+                threadId: "thread-1",
+                checkpointId: "checkpoint-" + i,
+                step: i,
+                attestation: {
+                    assets: CANONICAL_ASSETS,
+                    issuer: "0x9a59fD7274084429fA11EA5575C509a7682062B3",
+                    ttlSeconds: 200,
+                    expiresAt: Date.now() + 100000
+                }
+            };
+            const result = await node(state);
+            receipts.push(result.receipt);
+        }
+
+        const verification = verifyCheckpointReceiptChain(receipts);
+        assert.strictEqual(verification.valid, true);
+        assert.strictEqual(verification.reason, "chain_verified");
+    });
+
+    it("rejects tampered receipt hash", async () => {
+        const node = createTrustCheckpointReceiptNode();
+        const receipts = [];
+        
+        for (let i = 1; i <= 2; i++) {
+            const state = {
+                threadId: "thread-1",
+                checkpointId: "checkpoint-" + i,
+                step: i,
+                attestation: {
+                    assets: CANONICAL_ASSETS,
+                    issuer: "0x9a59fD7274084429fA11EA5575C509a7682062B3",
+                    ttlSeconds: 200,
+                    expiresAt: Date.now() + 100000
+                }
+            };
+            const result = await node(state);
+            receipts.push(result.receipt);
+        }
+
+        // Tamper with second receipt
+        receipts[1].reason = "tampered";
+        const verification = verifyCheckpointReceiptChain(receipts);
+        assert.strictEqual(verification.valid, false);
+        assert.ok(verification.reason.includes("hash_mismatch"));
+    });
+
+    it("rejects reordered receipts", async () => {
+        const node = createTrustCheckpointReceiptNode();
+        const receipts = [];
+        
+        for (let i = 1; i <= 3; i++) {
+            const state = {
+                threadId: "thread-1",
+                checkpointId: "checkpoint-" + i,
+                step: i,
+                attestation: {
+                    assets: CANONICAL_ASSETS,
+                    issuer: "0x9a59fD7274084429fA11EA5575C509a7682062B3",
+                    ttlSeconds: 200,
+                    expiresAt: Date.now() + 100000
+                }
+            };
+            const result = await node(state);
+            receipts.push(result.receipt);
+        }
+
+        // Swap first and second receipts
+        [receipts[0], receipts[1]] = [receipts[1], receipts[0]];
+        const verification = verifyCheckpointReceiptChain(receipts);
+        assert.strictEqual(verification.valid, false);
+    });
+});
