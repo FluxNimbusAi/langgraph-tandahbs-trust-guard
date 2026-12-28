@@ -468,6 +468,55 @@ describe("crypto exports", () => {
         assert.strictEqual(recovered, "0x9a59fd7274084429fa11ea5575c509a7682062b3");
     });
 
+    it("recoverTrustAttestationV2Signer handles >2^53 bigint vs string identically", () => {
+        const baseMessage = {
+            wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045",
+            sponsorCommitment: "0x" + "4".repeat(64),
+            agentCardHash: "0x" + "0".repeat(64),
+            delegationDepth: 1,
+            taskNonce: "0x" + "5".repeat(64),
+            verifiedFloorBp: 5970,
+            iat: 1798477377,
+            exp: 1798477437,
+            policyHash: "0x1a36eef1bbff87463f9853de058ff32b586ba5e9c02a386cf9f45507d2f07992"
+        };
+        const domain = {
+            name: "TrustAttestationV2",
+            version: "4",
+            chainId: 480,
+            verifyingContract: "0x0000000000000000000000000000000000000480"
+        };
+        const sig = "0x9e402503161ab5b4469e3b597dd1a4cbdaa3fda6837edcd8e1c96a9578d04b4e58fc0f4e9f4a1fed3b1fa34e892ca5dd4d35e5cd278e16985b60db2c4fe346d41c";
+
+        // bigint variant
+        const envBigint = {
+            domain,
+            message: { ...baseMessage, leaseSliceUsdcMicros: 18014398509481985n },
+            signature: sig
+        };
+        const recBigint = recoverTrustAttestationV2Signer(envBigint);
+
+        // string variant (same numeric value)
+        const envString = {
+            domain,
+            message: { ...baseMessage, leaseSliceUsdcMicros: "18014398509481985" },
+            signature: sig
+        };
+        const recString = recoverTrustAttestationV2Signer(envString);
+
+        assert.strictEqual(recBigint, recString);
+        assert.ok(recBigint !== null);
+
+        // off-by-one string must differ
+        const envOffByOne = {
+            domain,
+            message: { ...baseMessage, leaseSliceUsdcMicros: "18014398509481984" },
+            signature: sig
+        };
+        const recOffByOne = recoverTrustAttestationV2Signer(envOffByOne);
+        assert.notStrictEqual(recBigint, recOffByOne);
+    });
+
     it("parseUint256Micros preserves exact precision above 2^53", () => {
         const largeValue = "18014398509481985";
         const parsed = parseUint256Micros(largeValue);

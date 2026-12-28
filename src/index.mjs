@@ -294,6 +294,20 @@ function encodeTypeHash(primaryType, types) {
     return keccak256(new TextEncoder().encode(encoded));
 }
 
+function parseEip712BigInt(val, signed) {
+    if (typeof val === "bigint") return val;
+    if (typeof val === "number") {
+        if (!Number.isSafeInteger(val)) throw new RangeError("parseEip712BigInt: unsafe number");
+        return BigInt(val);
+    }
+    if (typeof val === "string") {
+        const t = val.trim();
+        if (signed ? /^-?\d+$/.test(t) : /^\d+$/.test(t)) return BigInt(t);
+        if (/^0x[0-9a-fA-F]+$/.test(t)) return BigInt(t);
+    }
+    throw new TypeError("parseEip712BigInt: unsupported type " + typeof val);
+}
+
 function encodeValue(type, value) {
     if (type === "string") {
         return keccak256(new TextEncoder().encode(String(value)));
@@ -311,13 +325,13 @@ function encodeValue(type, value) {
     }
     if (/^uint(\d+)$/.test(type)) {
         const size = parseInt(type.slice(4), 10);
-        let v = typeof value === "bigint" ? value : BigInt(Math.round(Number(value)));
+        let v = parseEip712BigInt(value, false);
         if (v < 0n) throw new Error("encodeValue: negative uint");
         return v.toString(16).padStart(64, "0");
     }
     if (/^int(\d+)$/.test(type)) {
         const size = parseInt(type.slice(3), 10);
-        let v = typeof value === "bigint" ? value : BigInt(Math.round(Number(value)));
+        let v = parseEip712BigInt(value, false);
         if (v < 0n) {
             // two's complement for negative ints
             const mask = (1n << 256n) - 1n;
