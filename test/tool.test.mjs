@@ -25,11 +25,11 @@ function encodeValueForTest(type, value) {
     return null;
 }
 
-describe("tandahbs-trust-guard v3.6.3 baseline", () => {
+describe("tandahbs-trust-guard v3.6.4 baseline", () => {
     it("createLangGraphTandaTools returns correct structure", () => {
         const tools = createLangGraphTandaTools();
         assert.strictEqual(tools.name, "tandahbs-trust-guard");
-        assert.strictEqual(tools.version, "3.6.3");
+        assert.strictEqual(tools.version, "3.6.4");
         assert.strictEqual(tools.supportedChains.length, 6);
         assert.deepStrictEqual(tools.supportedChains, [480, 8453, 1, 137, 42161, 10]);
         assert.strictEqual(tools.canonicalAssets.length, 7);
@@ -555,7 +555,7 @@ describe("crypto exports", () => {
     });
 });
 
-describe("v3.6.3 parseStrictUint256 and encodeValue", () => {
+describe("v3.6.4 parseStrictUint256 and encodeValue", () => {
     it("parseStrictUint256 handles large string values", () => {
         const result = parseStrictUint256("9007199254740993");
         assert.strictEqual(result, 9007199254740993n);
@@ -575,7 +575,7 @@ describe("v3.6.3 parseStrictUint256 and encodeValue", () => {
     });
 });
 
-describe("v3.6.3 covenant payee binding", () => {
+describe("v3.6.4 covenant payee binding", () => {
     it("computeCovenantPayeePermitDigest matches Newton reference digest", () => {
         const domain = {
             name: "TandaCovenantBinding",
@@ -628,6 +628,170 @@ describe("v3.6.3 covenant payee binding", () => {
             payTo: "0xdead000000000000000000000000000000000000"
         };
         const issuerKeysMeta = {};
+        const result = verifyCovenantPayToBinding(acceptEntry, issuerKeysMeta);
+        assert.strictEqual(result.ok, false);
+        assert.strictEqual(result.code, "ERR_COVENANT_BYPASS_UNVERIFIED");
+    });
+});
+
+describe("v3.6.4 expiry seconds and covenant binding", () => {
+    it("legacy Unix-second expiresAt future accepted", async () => {
+        const node = createTrustCheckpointReceiptNode({ nowSec: Math.floor(Date.now() / 1000) });
+        const state = {
+            threadId: "thread-1",
+            checkpointId: "checkpoint-1",
+            step: 1,
+            attestation: {
+                assets: CANONICAL_ASSETS,
+                issuer: "0x9a59fD7274084429fA11EA5575C509a7682062B3",
+                ttlSeconds: 200,
+                expiresAt: Math.floor(Date.now() / 1000) + 100
+            }
+        };
+        const result = await node(state);
+        assert.strictEqual(result.admissible, true);
+        assert.strictEqual(result.reason, "valid");
+    });
+
+    it("legacy Unix-second expiresAt past rejected", async () => {
+        const node = createTrustCheckpointReceiptNode({ nowSec: Math.floor(Date.now() / 1000) });
+        const state = {
+            threadId: "thread-1",
+            checkpointId: "checkpoint-1",
+            step: 1,
+            attestation: {
+                assets: CANONICAL_ASSETS,
+                issuer: "0x9a59fD7274084429fA11EA5575C509a7682062B3",
+                ttlSeconds: 200,
+                expiresAt: Math.floor(Date.now() / 1000) - 100
+            }
+        };
+        const result = await node(state);
+        assert.strictEqual(result.admissible, false);
+        assert.strictEqual(result.reason, "expired");
+    });
+
+    it("expired typed message.exp with fresh outer expiresAt rejected", async () => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const node = createTrustCheckpointReceiptNode({ nowSec });
+        const state = {
+            threadId: "thread-1",
+            checkpointId: "checkpoint-1",
+            step: 1,
+            attestation: {
+                domain: {
+                    name: "TrustAttestationV2",
+                    version: "4",
+                    chainId: 480,
+                    verifyingContract: "0x0000000000000000000000000000000000000480"
+                },
+                message: {
+                    wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045",
+                    sponsorCommitment: "0x" + "4".repeat(64),
+                    agentCardHash: "0x" + "0".repeat(64),
+                    delegationDepth: 1,
+                    taskNonce: "0x" + "5".repeat(64),
+                    verifiedFloorBp: 5970,
+                    leaseSliceUsdcMicros: "1000000",
+                    iat: nowSec - 200,
+                    exp: nowSec - 100,
+                    policyHash: "0x1a36eef1bbff87463f9853de058ff32b586ba5e9c02a386cf9f45507d2f07992"
+                },
+                signature: "0x" + "a".repeat(130),
+                issuer: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+                expiresAt: (nowSec + 100) * 1000
+            }
+        };
+        const result = await node(state);
+        assert.strictEqual(result.admissible, false);
+        assert.ok(result.reason === "expired" || result.reason === "envelope_timestamp_mismatch");
+    });
+
+    it("outer issuedAt mismatch rejected", async () => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const node = createTrustCheckpointReceiptNode({ nowSec });
+        const state = {
+            threadId: "thread-1",
+            checkpointId: "checkpoint-1",
+            step: 1,
+            attestation: {
+                domain: {
+                    name: "TrustAttestationV2",
+                    version: "4",
+                    chainId: 480,
+                    verifyingContract: "0x0000000000000000000000000000000000000480"
+                },
+                message: {
+                    wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045",
+                    sponsorCommitment: "0x" + "4".repeat(64),
+                    agentCardHash: "0x" + "0".repeat(64),
+                    delegationDepth: 1,
+                    taskNonce: "0x" + "5".repeat(64),
+                    verifiedFloorBp: 5970,
+                    leaseSliceUsdcMicros: "1000000",
+                    iat: nowSec - 10,
+                    exp: nowSec + 50,
+                    policyHash: "0x1a36eef1bbff87463f9853de058ff32b586ba5e9c02a386cf9f45507d2f07992"
+                },
+                signature: "0x" + "a".repeat(130),
+                issuer: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+                issuedAt: (nowSec - 50) * 1000
+            }
+        };
+        const result = await node(state);
+        assert.strictEqual(result.admissible, false);
+        assert.strictEqual(result.reason, "envelope_timestamp_mismatch");
+    });
+
+    it("verifyCovenantPayToBinding rejects epochId < 1", () => {
+        const acceptEntry = {
+            network: "eip155:480",
+            symbol: "USDC",
+            address: "0x79A02482A880bCE3F13e09Da970dC34db4CD24d1",
+            payTo: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+            extra: {
+                tandahbs: {
+                    covenant_payee_permit: {
+                        message: {
+                            nodePayTo: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+                            epochId: 0,
+                            covenantChain480Wld: "0xabcdef1234567890abcdef1234567890abcdef12",
+                            prevEpochZapTxHash: "0x" + "77".repeat(32),
+                            expiresAt: Math.floor(Date.now() / 1000) + 100
+                        },
+                        signature: "0x" + "a".repeat(130)
+                    }
+                }
+            }
+        };
+        const issuerKeysMeta = { covenantChain480Wld: "0xabcdef1234567890abcdef1234567890abcdef12" };
+        const result = verifyCovenantPayToBinding(acceptEntry, issuerKeysMeta);
+        assert.strictEqual(result.ok, false);
+        assert.strictEqual(result.code, "ERR_COVENANT_BYPASS_UNVERIFIED");
+    });
+
+    it("verifyCovenantPayToBinding rejects zero prevEpochZapTxHash for epochId > 1", () => {
+        const acceptEntry = {
+            network: "eip155:480",
+            symbol: "USDC",
+            address: "0x79A02482A880bCE3F13e09Da970dC34db4CD24d1",
+            payTo: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+            extra: {
+                tandahbs: {
+                    covenant_payee_permit: {
+                        message: {
+                            nodePayTo: "0x9a59fd7274084429fa11ea5575c509a7682062b3",
+                            epochId: 2,
+                            covenantChain480Wld: "0xabcdef1234567890abcdef1234567890abcdef12",
+                            prevEpochZapTxHash: "0x" + "0".repeat(64),
+                            expiresAt: Math.floor(Date.now() / 1000) + 100
+                        },
+                        signature: "0x" + "a".repeat(130)
+                    }
+                }
+            }
+        };
+        const issuerKeysMeta = { covenantChain480Wld: "0xabcdef1234567890abcdef1234567890abcdef12" };
         const result = verifyCovenantPayToBinding(acceptEntry, issuerKeysMeta);
         assert.strictEqual(result.ok, false);
         assert.strictEqual(result.code, "ERR_COVENANT_BYPASS_UNVERIFIED");

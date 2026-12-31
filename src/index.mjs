@@ -1,4 +1,4 @@
-// tandahbs-trust-guard v3.6.3: pure Node 22+ ESM, zero external npm deps
+// tandahbs-trust-guard v3.6.4: pure Node 22+ ESM, zero external npm deps
 // Whitepaper v3.6: 17 theorems, 50 proofs, KZN-WP27-001 through KZN-WP27-017
 // Challenge registry: 22 challenges = 17 KZN-WP27 + 5 KZN-START-001 through KZN-START-005
 
@@ -19,9 +19,9 @@ const MCP_ENDPOINT = "https://fluxnimbusai.com/mcp";
 const THEOREM_COUNT = 17;
 const PROOF_COUNT = 50;
 const CHALLENGE_COUNT = 22; // 17 KZN-WP27-001..017 + 5 KZN-START-001..005
-const VERSION = "3.6.3";
-const TARBALL = "tandabill-langgraph-tandahbs-trust-guard-3.6.3.tgz";
-// SHA-256 published on GitHub Release v3.6.3 page; see README.md for v3.6.1/v3.6.2 checksums.
+const VERSION = "3.6.4";
+const TARBALL = "tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz";
+// SHA-256 published on GitHub Release v3.6.4 page; see README.md for v3.6.1/v3.6.2 checksums.
 
 const RATIFIED_ATTESTERS = Object.freeze([
     "0x9a59fd7274084429fa11ea5575c509a7682062b3",
@@ -483,9 +483,10 @@ export function verifyCovenantPayToBinding(acceptEntry, issuerKeysMeta = {}, opt
         return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
     }
 
-    const network = acceptEntry.network;
-    const symbol = acceptEntry.symbol;
-    const address = acceptEntry.address;
+    const asset = acceptEntry.asset || acceptEntry;
+    const network = asset.network;
+    const symbol = asset.symbol;
+    const address = asset.address;
     const payTo = acceptEntry.payTo;
 
     // Reject non-canonical assets or missing payTo.
@@ -546,6 +547,36 @@ export function verifyCovenantPayToBinding(acceptEntry, issuerKeysMeta = {}, opt
             return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
         }
 
+        // Epoch validation
+        const epochId = parseInt(msg.epochId, 10);
+        if (!Number.isInteger(epochId) || epochId < 1) {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+
+        // prevEpochZapTxHash validation
+        const prevZapHash = msg.prevEpochZapTxHash;
+        if (prevZapHash !== undefined) {
+            if (!/^0x[0-9a-fA-F]{64}$/.test(prevZapHash)) {
+                return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+            }
+            if (epochId > 1 && /^0x0+$/.test(prevZapHash.slice(2))) {
+                return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+            }
+        }
+
+        // Match expected epoch fields
+        const expectedEpochId = issuerKeysMeta.currentEpochId ?? opts.expectedEpochId;
+        if (expectedEpochId !== undefined && epochId !== Number(expectedEpochId)) {
+            return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+        }
+
+        const expectedPrevZapHash = issuerKeysMeta.prevEpochZapTxHash ?? opts.expectedPrevEpochZapTxHash;
+        if (expectedPrevZapHash !== undefined) {
+            if (prevZapHash?.toLowerCase() !== expectedPrevZapHash.toLowerCase()) {
+                return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
+            }
+        }
+
         const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000);
         if (!(Number(msg.expiresAt) > nowSec)) {
             return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
@@ -579,15 +610,15 @@ export function verifyCovenantPayToBinding(acceptEntry, issuerKeysMeta = {}, opt
                 return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
             }
 
-            const ratifiedSigners = issuerKeysMeta.ratifiedSigners || RATIFIED_ATTESTERS;
-            if (!ratifiedSigners.includes(recoveredSigner.toLowerCase())) {
-                return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
-            }
-
             for (const prefix of REJECTED_ATTESTER_PREFIXES) {
                 if (recoveredSigner.toLowerCase().startsWith(prefix)) {
                     return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
                 }
+            }
+
+            const ratifiedSigners = issuerKeysMeta.ratifiedSigners || RATIFIED_ATTESTERS;
+            if (!ratifiedSigners.includes(recoveredSigner.toLowerCase())) {
+                return { ok: false, code: "ERR_COVENANT_BYPASS_UNVERIFIED" };
             }
 
             return { ok: true, mode: "usdc_covenant_permit", signer: recoveredSigner };
@@ -823,6 +854,7 @@ export function createTrustGatedConditionalEdge(opts = {}) {
 // Never passes unverified state downstream as admissible.
 export function createTrustCheckpointReceiptNode(opts = {}) {
     const receipts = [];
+    const nowMs = opts.nowSec !== undefined ? Number(opts.nowSec) * 1000 : (opts.nowMs !== undefined ? Number(opts.nowMs) : Date.now());
 
     return async function trustCheckpointReceiptNode(state) {
         const attestation = state.attestation;
@@ -857,7 +889,7 @@ export function createTrustCheckpointReceiptNode(opts = {}) {
                 reason = "invalid_exp";
             } else if (!(message.exp > message.iat && message.exp - message.iat <= 300)) {
                 reason = "invalid_ttl";
-            } else if (message.exp * 1000 <= Date.now()) {
+            } else if (message.exp * 1000 <= nowMs) {
                 reason = "expired";
             } else if (!message.leaseSliceUsdcMicros) {
                 reason = "missing_lease_slice";
@@ -866,6 +898,26 @@ export function createTrustCheckpointReceiptNode(opts = {}) {
                     parseUint256Micros(message.leaseSliceUsdcMicros);
                 } catch (e) {
                     reason = "invalid_lease_slice";
+                }
+            }
+
+            // Envelope timestamp mismatch checks for typed TrustAttestationV2/v4
+            if (reason === "unknown" || reason === "valid") {
+                if (attestation.expiresAt !== undefined) {
+                    const rawExp = Number(attestation.expiresAt);
+                    const outerExpMs = rawExp < 1e11 ? rawExp * 1000 : rawExp;
+                    if (Math.floor(outerExpMs / 1000) !== Number(message.exp)) {
+                        reason = "envelope_timestamp_mismatch";
+                    }
+                }
+                if (reason === "unknown" || reason === "valid") {
+                    if (attestation.issuedAt !== undefined) {
+                        const rawIss = Number(attestation.issuedAt);
+                        const outerIssMs = rawIss < 1e11 ? rawIss * 1000 : rawIss;
+                        if (Math.floor(outerIssMs / 1000) !== Number(message.iat)) {
+                            reason = "envelope_timestamp_mismatch";
+                        }
+                    }
                 }
             }
 
@@ -925,11 +977,15 @@ const ratifiedIssuers = RATIFIED_ATTESTERS;
                             reason = "unratified_issuer";
                         } else if (!attestation.ttlSeconds || attestation.ttlSeconds > MAX_TTL_SECONDS) {
                             reason = "ttl_exceeded";
-                        } else if (attestation.expiresAt && attestation.expiresAt < Date.now()) {
-                            reason = "expired";
                         } else {
-                            admissible = true;
-                            reason = "valid";
+                            const rawExp = Number(attestation.expiresAt);
+                            const expMs = rawExp < 1e11 ? rawExp * 1000 : rawExp;
+                            if (attestation.expiresAt !== undefined && (!Number.isFinite(rawExp) || expMs <= nowMs)) {
+                                reason = "expired";
+                            } else {
+                                admissible = true;
+                                reason = "valid";
+                            }
                         }
                     }
                 }
