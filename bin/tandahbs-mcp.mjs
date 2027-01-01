@@ -66,7 +66,16 @@ async function main() {
       ok: true,
       version: VERSION,
       bridge: 'stdio',
-      url: DEFAULT_URL
+      url: DEFAULT_URL,
+      capabilities: [
+        'ERR_COVENANT_SEAL_BROKEN',
+        'verifyCovenantSeal',
+        'computeRcclSolvencyCeilingUsd',
+        'computeWorkingCapitalMarginRatio',
+        'micro_sandbox_hba_usdc',
+        'computeMicroSandboxHbaUsdc',
+        'stdin_inflight_flush'
+      ]
     };
     console.log(JSON.stringify(result));
     process.exit(0);
@@ -74,41 +83,41 @@ async function main() {
   
   // Read newline-delimited JSON-RPC from stdin
   let buffer = '';
-  
+  const inflight = [];
+
+  function dispatchLine(line) {
+    if (!line.trim()) return;
+    let req;
+    try {
+      req = JSON.parse(line);
+    } catch (err) {
+      emitError(null, -32700, `Parse error: ${err.message}`);
+      return;
+    }
+    const pending = forwardRequest(req).catch((err) => {
+      emitError(req.id, -32000, `Bridge error: ${err.message}`);
+    });
+    inflight.push(pending);
+  }
+
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => {
     buffer += chunk;
     const lines = buffer.split('\n');
-    buffer = lines.pop() || ''; // Keep incomplete line in buffer
-    
+    buffer = lines.pop() || '';
     for (const line of lines) {
-      if (!line.trim()) continue;
-      
-      try {
-        const req = JSON.parse(line);
-        forwardRequest(req).catch(err => {
-          emitError(req.id, -32000, `Bridge error: ${err.message}`);
-        });
-      } catch (err) {
-        emitError(null, -32700, `Parse error: ${err.message}`);
-      }
+      dispatchLine(line);
     }
   });
-  
-  process.stdin.on('end', () => {
-    // Process any remaining data in buffer
+
+  process.stdin.on('end', async () => {
     if (buffer.trim()) {
-      try {
-        const req = JSON.parse(buffer);
-        forwardRequest(req).catch(err => {
-          emitError(req.id, -32000, `Bridge error: ${err.message}`);
-        });
-      } catch (err) {
-        emitError(null, -32700, `Parse error: ${err.message}`);
-      }
+      dispatchLine(buffer);
+      buffer = '';
     }
+    await Promise.allSettled(inflight);
   });
-  
+
   process.stdin.resume();
 }
 

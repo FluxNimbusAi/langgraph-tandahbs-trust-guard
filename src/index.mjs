@@ -1081,4 +1081,57 @@ export function verifyCheckpointReceiptChain(receipts) {
     return { valid: true, reason: "chain_verified" };
 }
 
+export const ERR_COVENANT_SEAL_BROKEN = "ERR_COVENANT_SEAL_BROKEN";
+
+export const micro_sandbox_hba_usdc = Object.freeze({
+    B1: 10,
+    B2: 25,
+    unbound: 0
+});
+
+export function verifyCovenantSeal({ epochCovenantHonored, grossWldWei, torch0WldWei } = {}) {
+    const parseAmount = (value) => {
+        if (typeof value === "bigint") return value;
+        if (value === null || value === undefined || value === "") return 0n;
+        try {
+            return BigInt(value);
+        } catch {
+            return 0n;
+        }
+    };
+    const gross = parseAmount(grossWldWei);
+    const torch0 = parseAmount(torch0WldWei);
+    if (epochCovenantHonored === false || (gross > 0n && torch0 * 10000n < gross * 500n)) {
+        const minRequired = (gross * 500n + 9999n) / 10000n;
+        return { ok: false, code: ERR_COVENANT_SEAL_BROKEN, min_required_torch0_wld_wei: String(minRequired) };
+    }
+    return { ok: true, code: "COVENANT_SEAL_OK", torch0_bps: gross > 0n ? Number((torch0 * 10000n) / gross) : 500 };
+}
+
+export function computeRcclSolvencyCeilingUsd({ historical30dTwapUsd, ratioCap = 0.8 } = {}) {
+    const rawTwap = Number(historical30dTwapUsd);
+    const twap = Number.isFinite(rawTwap) && rawTwap > 0 ? rawTwap : 0;
+    const rawCap = Number(ratioCap);
+    const cap = Math.max(0, Math.min(0.8, Number.isFinite(rawCap) ? rawCap : 0.8));
+    return {
+        ceiling_usd: Number((twap * cap).toFixed(2)),
+        ratio_cap: cap,
+        mark_to_market_extrapolation: false,
+        orthogonality: "d(PoT)/d(Spend)==0"
+    };
+}
+
+export function computeWorkingCapitalMarginRatio(floorBp) {
+    const f = Number.isFinite(Number(floorBp)) ? Math.max(0, Math.min(10000, Number(floorBp))) : 0;
+    return f <= 1200 ? 1.0 : Number(Math.max(0, 1 - Math.pow((f - 1200) / 8800, 1.6)).toFixed(4));
+}
+
+export function computeMicroSandboxHbaUsdc({ previewBand, isBound = false, humanVerified = false, agentBookVerified = false, kznPasses = 0, isQuarantined = false, degraded = false } = {}) {
+    const bound = Boolean(isBound || humanVerified || agentBookVerified || Number(kznPasses || 0) >= 1);
+    if (!bound || isQuarantined || degraded) return 0;
+    if (previewBand === "B2") return micro_sandbox_hba_usdc.B2;
+    if (previewBand === "B1") return micro_sandbox_hba_usdc.B1;
+    return 0;
+}
+
 export { SUPPORTED_CHAINS, CANONICAL_ASSETS, SESSION_LEASE_MS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, VERSION, TARBALL, buildTheoremRegistry, buildChallengeRegistry, validateChain };
