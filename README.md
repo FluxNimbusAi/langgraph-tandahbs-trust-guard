@@ -189,7 +189,7 @@ Or use the Python CLI:
 }
 ```
 
-## v3.6.6 Spend-Policy Hooks (Privy, Coinbase AgentKit, AWS Bedrock AgentCore)
+## v3.6.7 Spend-Policy Hooks (Privy, Coinbase AgentKit, AWS Bedrock AgentCore)
 
 Zero dependency spend policy helpers for agent payment gates. Every helper fails closed and returns a TandaHBS challenge header on any veto.
 
@@ -229,3 +229,14 @@ const header = buildTandaHbsChallengeHeader({ reasonCode: "ERR_COUNTERPARTY_UNVE
 ```
 
 Each quote prices a single call at 0.01 USDC with no TANDA conversion and est_ms 1900. Attach X_TANDAHBS_CHALLENGE_HEADER ("X-TandaHBS-Challenge") to any gated request.
+
+## v3.6.7 Coinbase AgentKit Action Provider
+
+```javascript
+import { tandahbsActionProvider } from "@tandabill/langgraph-tandahbs-trust-guard";
+
+const provider = tandahbsActionProvider;
+provider.getName(); // "tandahbs-action-provider"
+provider.supportsNetwork(8453); // true (Base)
+provider.usdcToTorch0; // 0
+```
