@@ -1,0 +1,33 @@
+name: PyPI OIDC Publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      
+      - name: Install build tools
+        run: pip install build
+      
+      - name: Run tests
+        run: python -m unittest discover -s python/tests
+      
+      - name: Build package
+        run: python -m build python
+      
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

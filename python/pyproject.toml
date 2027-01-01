@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tandahbs-trust-guard"
+version = "3.6.5"
+description = "Trust guard MCP bridge for TandaHBS"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+tandahbs-mcp = "tandahbs_trust_guard.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

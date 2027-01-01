@@ -136,3 +136,55 @@ The verifyCheckpointReceiptChain function validates genesis, sequential links, a
 ## License
 
 MIT
+
+## v3.6.5 Distribution
+
+### npm (via npx)
+
+Live immediately from GitHub (zero tarball URLs):
+
+```bash
+npx --yes --package=github:FluxNimbusAi/langgraph-tandahbs-trust-guard tandahbs-mcp
+```
+
+Once OIDC publisher is linked on npmjs.com:
+
+```bash
+npx --yes @tandabill/langgraph-tandahbs-trust-guard tandahbs-mcp
+```
+
+### pip (PyPI)
+
+Zero dependencies:
+
+```bash
+pip install tandahbs-trust-guard
+```
+
+### Desktop Client Configuration
+
+For Claude Desktop or Cursor, add to your MCP settings:
+
+```json
+{
+  "mcpServers": {
+    "tandahbs-trust-guard": {
+      "command": "npx",
+      "args": ["--yes", "--package=github:FluxNimbusAi/langgraph-tandahbs-trust-guard", "tandahbs-mcp"]
+    }
+  }
+}
+```
+
+Or use the Python CLI:
+
+```json
+{
+  "mcpServers": {
+    "tandahbs-trust-guard": {
+      "command": "python",
+      "args": ["-m", "tandahbs_trust_guard.cli"]
+    }
+  }
+}
+```

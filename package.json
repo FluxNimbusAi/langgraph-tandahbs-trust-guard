@@ -1,6 +1,6 @@
 {
   "name": "@tandabill/langgraph-tandahbs-trust-guard",
-  "version": "3.6.4",
+  "version": "3.6.5",
   "type": "module",
   "main": "src/index.mjs",
   "exports": {
@@ -26,5 +26,14 @@
     "@langchain/langgraph": {
       "optional": true
     }
-  }
+  },
+  "bin": {
+    "tandahbs-mcp": "./bin/tandahbs-mcp.mjs"
+  },
+  "files": [
+    "src/",
+    "bin/",
+    "README.md",
+    "LICENSE"
+  ]
 }
