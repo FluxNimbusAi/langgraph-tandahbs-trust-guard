@@ -48,7 +48,7 @@ async function forwardRequest(req) {
     if (err.name === 'AbortError') {
       emitError(id, -32000, 'Request timeout');
     } else {
-      emitError(id, -32700, `Parse error: ${err.message}`);
+      emitError(id, -32000, `Bridge error: ${err.message}`);
     }
   }
 }
@@ -87,7 +87,7 @@ async function main() {
       try {
         const req = JSON.parse(line);
         forwardRequest(req).catch(err => {
-          emitError(req.id, -32700, `Internal error: ${err.message}`);
+          emitError(req.id, -32000, `Bridge error: ${err.message}`);
         });
       } catch (err) {
         emitError(null, -32700, `Parse error: ${err.message}`);
@@ -101,7 +101,7 @@ async function main() {
       try {
         const req = JSON.parse(buffer);
         forwardRequest(req).catch(err => {
-          emitError(req.id, -32700, `Internal error: ${err.message}`);
+          emitError(req.id, -32000, `Bridge error: ${err.message}`);
         });
       } catch (err) {
         emitError(null, -32700, `Parse error: ${err.message}`);

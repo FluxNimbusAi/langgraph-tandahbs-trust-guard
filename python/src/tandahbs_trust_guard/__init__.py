@@ -3,7 +3,7 @@
 __version__ = "3.6.5"
 
 DEFAULT_MCP_URL = "https://fluxnimbusai.com/mcp"
-DEFAULT_JWKS_URL = "https://fluxnimbusai.com/.well-known/jwks.json"
+DEFAULT_JWKS_URL = "https://fluxnimbusai.com/.well-known/tandahbs-issuer-keys.json"
 
 import json
 import urllib.request
@@ -17,8 +17,11 @@ def check_wallet(query, strict_quorum=False, mcp_url=DEFAULT_MCP_URL, opener=Non
     payload = {
         "jsonrpc": "2.0",
         "id": 1,
-        "method": "checkWallet",
-        "params": {"query": query, "strict_quorum": strict_quorum}
+        "method": "tools/call",
+        "params": {
+            "name": "tandahbs_check_wallet",
+            "arguments": {"query": query, "strict_quorum": strict_quorum}
+        }
     }
     
     req = urllib.request.Request(
@@ -60,8 +63,11 @@ def assess_counterparty(query, amount_usdc=None, pay_to=None, expected_pay_to=No
     payload = {
         "jsonrpc": "2.0",
         "id": 1,
-        "method": "assessCounterparty",
-        "params": params
+        "method": "tools/call",
+        "params": {
+            "name": "assess_counterparty",
+            "arguments": params
+        }
     }
     
     req = urllib.request.Request(

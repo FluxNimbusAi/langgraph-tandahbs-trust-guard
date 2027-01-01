@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 from tandahbs_trust_guard import (
     __version__,
     DEFAULT_MCP_URL,
+    DEFAULT_JWKS_URL,
     check_wallet,
     assess_counterparty,
     verify_issuer_jwks
@@ -79,6 +80,58 @@ class TestTrustGuard(unittest.TestCase):
         
         self.assertTrue(result['ok'])
         self.assertIn('jwks', result)
+    
+    def test_default_jwks_url(self):
+        """Test DEFAULT_JWKS_URL ends with correct path."""
+        self.assertTrue(DEFAULT_JWKS_URL.endswith('/.well-known/tandahbs-issuer-keys.json'))
+    
+    def test_check_wallet_envelope(self):
+        """Test check_wallet emits tools/call method."""
+        mock_response = Mock()
+        mock_response.read.return_value = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"trust_score": 85}
+        }).encode('utf-8')
+        mock_response.__enter__ = Mock(return_value=mock_response)
+        mock_response.__exit__ = Mock(return_value=False)
+        
+        captured_requests = []
+        def capture_opener(req):
+            captured_requests.append(req)
+            return mock_response
+        
+        check_wallet("test_query", opener=capture_opener)
+        
+        self.assertEqual(len(captured_requests), 1)
+        req = captured_requests[0]
+        body = json.loads(req.data.decode('utf-8'))
+        self.assertEqual(body['method'], 'tools/call')
+        self.assertEqual(body['params']['name'], 'tandahbs_check_wallet')
+    
+    def test_assess_counterparty_envelope(self):
+        """Test assess_counterparty emits tools/call method."""
+        mock_response = Mock()
+        mock_response.read.return_value = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"approved": True}
+        }).encode('utf-8')
+        mock_response.__enter__ = Mock(return_value=mock_response)
+        mock_response.__exit__ = Mock(return_value=False)
+        
+        captured_requests = []
+        def capture_opener(req):
+            captured_requests.append(req)
+            return mock_response
+        
+        assess_counterparty("test_query", opener=capture_opener)
+        
+        self.assertEqual(len(captured_requests), 1)
+        req = captured_requests[0]
+        body = json.loads(req.data.decode('utf-8'))
+        self.assertEqual(body['method'], 'tools/call')
+        self.assertEqual(body['params']['name'], 'assess_counterparty')
     
     def test_cli_self_test(self):
         """Test CLI --self-test exits cleanly."""

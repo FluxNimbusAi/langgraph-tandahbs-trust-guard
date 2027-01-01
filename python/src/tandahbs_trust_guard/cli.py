@@ -2,6 +2,7 @@
 
 import sys
 import json
+import urllib.request
 
 # Handle both direct execution and module import
 try:
@@ -31,7 +32,10 @@ def main():
         print(json.dumps(result))
         sys.exit(0)
     
-    # Read JSON-RPC from stdin and forward
+    # Transparent MCP JSON-RPC 2.0 stdio bridge
+    import os
+    mcp_url = os.environ.get('TANDAHBS_MCP_URL', DEFAULT_MCP_URL)
+    
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -39,45 +43,39 @@ def main():
         
         try:
             req = json.loads(line)
-            method = req.get('method')
-            params = req.get('params', {})
             
-            if method == 'checkWallet':
-                result = check_wallet(params.get('query'), 
-                                     strict_quorum=params.get('strict_quorum', False))
-            elif method == 'assessCounterparty':
-                result = assess_counterparty(
-                    params.get('query'),
-                    amount_usdc=params.get('amount_usdc'),
-                    pay_to=params.get('pay_to'),
-                    expected_pay_to=params.get('expected_pay_to'),
-                    service_origin=params.get('service_origin'),
-                    participant_mode=params.get('participant_mode', 'verified_human'),
-                    strict_quorum=params.get('strict_quorum', False)
-                )
-            elif method == 'verifyIssuerJwks':
-                result = verify_issuer_jwks()
-            else:
-                result = {"error": f"Unknown method: {method}"}
+            # Skip notifications (no id field)
+            if 'id' not in req or req['id'] is None:
+                continue
             
-            response = {
-                "jsonrpc": "2.0",
-                "id": req.get('id'),
-                "result": result
-            }
-            print(json.dumps(response))
+            # Forward as POST to MCP URL
+            data = json.dumps(req).encode('utf-8')
+            request = urllib.request.Request(
+                mcp_url,
+                data=data,
+                headers={
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json'
+                },
+                method='POST'
+            )
+            
+            try:
+                with urllib.request.urlopen(request, timeout=15) as resp:
+                    response_data = json.loads(resp.read().decode('utf-8'))
+                    print(json.dumps(response_data))
+            except Exception as e:
+                error_response = {
+                    "jsonrpc": "2.0",
+                    "id": req['id'],
+                    "error": {"code": -32000, "message": f"Bridge error: {str(e)}"}
+                }
+                print(json.dumps(error_response))
         except json.JSONDecodeError as e:
             error_response = {
                 "jsonrpc": "2.0",
                 "id": None,
                 "error": {"code": -32700, "message": f"Parse error: {str(e)}"}
-            }
-            print(json.dumps(error_response))
-        except Exception as e:
-            error_response = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32000, "message": f"Server error: {str(e)}"}
             }
             print(json.dumps(error_response))
 
