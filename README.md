@@ -1,5 +1,7 @@
 # @tandabill/langgraph-tandahbs-trust-guard
 
+[![Glama MCP Score](https://glama.ai/mcp/connectors/io.github.FluxNimbusAi/tandahbs-trust-bureau/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.FluxNimbusAi/tandahbs-trust-bureau)
+
 Standalone LangGraph trust guard for TandaHBS v3.6.4. Pure Node 22+ ESM, zero runtime dependencies, optional @langchain/langgraph peer dependency.
 
 ## Install
@@ -13,7 +15,8 @@ curl -fsSL https://github.com/FluxNimbusAi/langgraph-tandahbs-trust-guard/releas
 
 # 2. Verify SHA-256 checksum
 sha256sum tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz
-# Expected: PLACEHOLDER_SHA256_V364
+# Expected SHA-256 (18,806 bytes): 7bfa4603801d12aed9339a3118db54e07b3f944d3612754fddad40fa2cb9d0c4
+echo "7bfa4603801d12aed9339a3118db54e07b3f944d3612754fddad40fa2cb9d0c4  tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz" | sha256sum -c
 
 # 3. Install from local tarball
 npm install ./tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz
@@ -22,6 +25,10 @@ npm install ./tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz
 ```bash
 npm install github:FluxNimbusAi/langgraph-tandahbs-trust-guard
 ```
+
+## Glama MCP Connector Discovery
+- Live Glama Connector: https://glama.ai/mcp/connectors/io.github.FluxNimbusAi/tandahbs-trust-bureau (12 zero-key MCP 1.1.0 tools at https://fluxnimbusai.com/mcp, including direct check_submission_status status polling).
+- Tests: Run `node --test test/tool.test.mjs` (45 pass, 0 fail).
 
 ## Overview
 
