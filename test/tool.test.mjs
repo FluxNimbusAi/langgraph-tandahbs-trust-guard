@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert";
-import { createLangGraphTandaTools, createTrustGatedConditionalEdge, createTrustCheckpointReceiptNode, verifyCheckpointReceiptChain, SUPPORTED_CHAINS, CANONICAL_ASSETS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, keccak256, recoverTrustAttestationV2Signer, parseUint256Micros, createSessionLease, parseStrictUint256, computeCovenantPayeePermitDigest, verifyCovenantPayToBinding, ERR_COVENANT_SEAL_BROKEN, verifyCovenantSeal, computeRcclSolvencyCeilingUsd, computeWorkingCapitalMarginRatio, micro_sandbox_hba_usdc, computeMicroSandboxHbaUsdc, X_TANDAHBS_CHALLENGE_HEADER, buildTandaHbsChallengeHeader, buildX402V2ResourceQuote, erc8004VerifyAgent, erc8183EvaluateEscrowTriad } from "../src/index.mjs";
+import { createLangGraphTandaTools, createTrustGatedConditionalEdge, createTrustCheckpointReceiptNode, verifyCheckpointReceiptChain, SUPPORTED_CHAINS, CANONICAL_ASSETS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, keccak256, recoverTrustAttestationV2Signer, parseUint256Micros, createSessionLease, parseStrictUint256, computeCovenantPayeePermitDigest, verifyCovenantPayToBinding, ERR_COVENANT_SEAL_BROKEN, verifyCovenantSeal, computeRcclSolvencyCeilingUsd, computeWorkingCapitalMarginRatio, micro_sandbox_hba_usdc, computeMicroSandboxHbaUsdc, X_TANDAHBS_CHALLENGE_HEADER, buildTandaHbsChallengeHeader, buildX402V2ResourceQuote, erc8004VerifyAgent, erc8183EvaluateEscrowTriad, createTandaHbsAgentKitActionProvider, tandahbsActionProvider } from "../src/index.mjs";
 
 // Helper to test encodeValue directly via a minimal EIP-712 digest
 function encodeValueForTest(type, value) {
@@ -32,7 +32,7 @@ describe("tandahbs-trust-guard v3.6.4 baseline", () => {
     it("createLangGraphTandaTools returns correct structure", () => {
         const tools = createLangGraphTandaTools();
         assert.strictEqual(tools.name, "tandahbs-trust-guard");
-        assert.strictEqual(tools.version, "3.6.6");
+        assert.strictEqual(tools.version, "3.6.7");
         assert.strictEqual(tools.supportedChains.length, 6);
         assert.deepStrictEqual(tools.supportedChains, [480, 8453, 1, 137, 42161, 10]);
         assert.strictEqual(tools.canonicalAssets.length, 7);
@@ -924,7 +924,7 @@ describe("R38 Pass 3 parity and MCP stdin flush", () => {
   });
 });
 
-describe("v3.6.6 challenge, x402 v2, ERC-8004, ERC-8183 parity", () => {
+describe("v3.6.7 challenge, x402 v2, ERC-8004, ERC-8183 parity", () => {
     it("X_TANDAHBS_CHALLENGE_HEADER constant", () => {
         assert.strictEqual(X_TANDAHBS_CHALLENGE_HEADER, "X-TandaHBS-Challenge");
     });
@@ -1054,5 +1054,43 @@ describe("v3.6.6 challenge, x402 v2, ERC-8004, ERC-8183 parity", () => {
         });
         assert.strictEqual(r.approved, false);
         assert.strictEqual(r.veto_code, "ERR_EVALUATOR_FLOOR_LOW");
+    });
+
+    it("buildTandaHbsChallengeHeader includes free_passport_mcp equal to MCP_ENDPOINT", () => {
+        const parsed = JSON.parse(buildTandaHbsChallengeHeader());
+        assert.strictEqual(parsed.free_passport_mcp, MCP_ENDPOINT);
+    });
+
+    it("createTandaHbsAgentKitActionProvider exposes expected interface", () => {
+        const provider = createTandaHbsAgentKitActionProvider();
+        assert.strictEqual(typeof provider.getName, "function");
+        assert.strictEqual(provider.getName(), "tandahbs-action-provider");
+        assert.strictEqual(typeof provider.supportsNetwork, "function");
+        assert.strictEqual(provider.supportsNetwork(8453), true);
+        assert.strictEqual(provider.supportsNetwork(1), false);
+        assert.deepStrictEqual(provider.getActions(), [
+            { name: "check_wallet" },
+            { name: "evaluate_escrow_triad" },
+            { name: "x402_quote" }
+        ]);
+    });
+
+    it("createTandaHbsAgentKitActionProvider validates native Base USDC and rejects legacy USDbC", () => {
+        const provider = createTandaHbsAgentKitActionProvider();
+        const nativeResult = provider.validateAsset("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+        assert.strictEqual(nativeResult.ok, true);
+        
+        const legacyResult = provider.validateAsset("0xd9aAEc86B65D86f6A7B5B1b0c42FFA531710b6CA");
+        assert.strictEqual(legacyResult.ok, false);
+        assert.strictEqual(legacyResult.code, "ERR_LEGACY_USDBC_REJECTED");
+        
+        const unsupportedResult = provider.validateAsset("0x0000000000000000000000000000000000000000");
+        assert.strictEqual(unsupportedResult.ok, false);
+        assert.strictEqual(unsupportedResult.code, "ERR_UNSUPPORTED_ASSET");
+    });
+
+    it("tandahbsActionProvider singleton has correct properties", () => {
+        assert.strictEqual(tandahbsActionProvider.usdcToTorch0, 0);
+        assert.strictEqual(tandahbsActionProvider.bridge_law, "ACROSS_ERC7683_CIRCLE_CCTP_NO_SUPERCHAIN_ERC20");
     });
 });

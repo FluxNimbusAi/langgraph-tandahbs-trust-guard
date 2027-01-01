@@ -1,4 +1,4 @@
-// tandahbs-trust-guard v3.6.6: pure Node 22+ ESM, zero external npm deps
+// tandahbs-trust-guard v3.6.7: pure Node 22+ ESM, zero external npm deps
 // Whitepaper v3.6: 17 theorems, 50 proofs, KZN-WP27-001 through KZN-WP27-017
 // Challenge registry: 22 challenges = 17 KZN-WP27 + 5 KZN-START-001 through KZN-START-005
 
@@ -19,8 +19,8 @@ const MCP_ENDPOINT = "https://fluxnimbusai.com/mcp";
 const THEOREM_COUNT = 17;
 const PROOF_COUNT = 50;
 const CHALLENGE_COUNT = 22; // 17 KZN-WP27-001..017 + 5 KZN-START-001..005
-const VERSION = "3.6.6";
-const TARBALL = "tandabill-langgraph-tandahbs-trust-guard-3.6.6.tgz";
+const VERSION = "3.6.7";
+const TARBALL = "tandabill-langgraph-tandahbs-trust-guard-3.6.7.tgz";
 // SHA-256 published on GitHub Release v3.6.4 page; see README.md for v3.6.1/v3.6.2 checksums.
 
 const RATIFIED_ATTESTERS = Object.freeze([
@@ -1140,6 +1140,7 @@ export function buildTandaHbsChallengeHeader(opts = {}) {
     return JSON.stringify({
         schema: "tandahbs-challenge/v1",
         mcp_url: MCP_ENDPOINT,
+        free_passport_mcp: MCP_ENDPOINT,
         tool: "tandahbs_raise_hand",
         auth_schema: "ReadyHeartbeatV1",
         cost_usd: 0,
@@ -1239,5 +1240,40 @@ export function erc8183EvaluateEscrowTriad(params = {}) {
         veto_code
     };
 }
+
+const BASE_NATIVE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const LEGACY_USDBC = "0xd9aAEc86B65D86f6A7B5B1b0c42FFA531710b6CA";
+
+export function createTandaHbsAgentKitActionProvider(opts = {}) {
+    return {
+        getName() {
+            return "tandahbs-action-provider";
+        },
+        supportsNetwork(networkId) {
+            return networkId === 8453;
+        },
+        getActions() {
+            return [
+                { name: "check_wallet" },
+                { name: "evaluate_escrow_triad" },
+                { name: "x402_quote" }
+            ];
+        },
+        validateAsset(assetAddress) {
+            const addr = String(assetAddress || "").toLowerCase();
+            if (addr === LEGACY_USDBC.toLowerCase()) {
+                return { ok: false, code: "ERR_LEGACY_USDBC_REJECTED" };
+            }
+            if (addr !== BASE_NATIVE_USDC.toLowerCase()) {
+                return { ok: false, code: "ERR_UNSUPPORTED_ASSET" };
+            }
+            return { ok: true };
+        },
+        usdcToTorch0: 0,
+        bridge_law: "ACROSS_ERC7683_CIRCLE_CCTP_NO_SUPERCHAIN_ERC20"
+    };
+}
+
+export const tandahbsActionProvider = createTandaHbsAgentKitActionProvider();
 
 export { SUPPORTED_CHAINS, CANONICAL_ASSETS, SESSION_LEASE_MS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, VERSION, TARBALL, buildTheoremRegistry, buildChallengeRegistry, validateChain };
