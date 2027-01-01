@@ -3,7 +3,7 @@
 // Reads newline-delimited JSON-RPC from stdin, forwards POST to TANDAHBS_MCP_URL,
 // writes compact single-line JSON-RPC responses to stdout.
 
-const VERSION = '3.6.5';
+const VERSION = '3.6.6';
 const DEFAULT_URL = process.env.TANDAHBS_MCP_URL || 'https://fluxnimbusai.com/mcp';
 
 function emit(obj) {

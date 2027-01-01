@@ -1,4 +1,4 @@
-// tandahbs-trust-guard v3.6.4: pure Node 22+ ESM, zero external npm deps
+// tandahbs-trust-guard v3.6.6: pure Node 22+ ESM, zero external npm deps
 // Whitepaper v3.6: 17 theorems, 50 proofs, KZN-WP27-001 through KZN-WP27-017
 // Challenge registry: 22 challenges = 17 KZN-WP27 + 5 KZN-START-001 through KZN-START-005
 
@@ -19,8 +19,8 @@ const MCP_ENDPOINT = "https://fluxnimbusai.com/mcp";
 const THEOREM_COUNT = 17;
 const PROOF_COUNT = 50;
 const CHALLENGE_COUNT = 22; // 17 KZN-WP27-001..017 + 5 KZN-START-001..005
-const VERSION = "3.6.4";
-const TARBALL = "tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz";
+const VERSION = "3.6.6";
+const TARBALL = "tandabill-langgraph-tandahbs-trust-guard-3.6.6.tgz";
 // SHA-256 published on GitHub Release v3.6.4 page; see README.md for v3.6.1/v3.6.2 checksums.
 
 const RATIFIED_ATTESTERS = Object.freeze([
@@ -1132,6 +1132,112 @@ export function computeMicroSandboxHbaUsdc({ previewBand, isBound = false, human
     if (previewBand === "B2") return micro_sandbox_hba_usdc.B2;
     if (previewBand === "B1") return micro_sandbox_hba_usdc.B1;
     return 0;
+}
+
+export const X_TANDAHBS_CHALLENGE_HEADER = "X-TandaHBS-Challenge";
+
+export function buildTandaHbsChallengeHeader(opts = {}) {
+    return JSON.stringify({
+        schema: "tandahbs-challenge/v1",
+        mcp_url: MCP_ENDPOINT,
+        tool: "tandahbs_raise_hand",
+        auth_schema: "ReadyHeartbeatV1",
+        cost_usd: 0,
+        est_ms: 1900,
+        reason_code: String(opts.reasonCode || "ERR_COUNTERPARTY_UNVERIFIED"),
+        chain_gravity_id: 480
+    });
+}
+
+export function buildX402V2ResourceQuote(opts = {}) {
+    return {
+        x402Version: 2,
+        header: "PAYMENT-REQUIRED",
+        amount_usd: 0.01,
+        amount_micros: "10000",
+        asset: "USDC",
+        usdc_to_torch0: 0,
+        resource: String(opts.resource || MCP_ENDPOINT),
+        challenge_header: buildTandaHbsChallengeHeader(opts),
+        accepts: [
+            { network: "eip155:8453", chainId: 8453, asset: "USDC", address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", amount: "10000", decimals: 6 },
+            { network: "eip155:137", chainId: 137, asset: "USDC", address: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", amount: "10000", decimals: 6 },
+            { network: "eip155:480", chainId: 480, asset: "USDC", address: "0x79A02482A880bCE3F13e09Da970dC34db4CD24d1", amount: "10000", decimals: 6 }
+        ]
+    };
+}
+
+export function erc8004VerifyAgent(params = {}, guardOpts = {}) {
+    if (Object.prototype.hasOwnProperty.call(params, "issuers") ||
+        Object.prototype.hasOwnProperty.call(params, "chainId") ||
+        Object.prototype.hasOwnProperty.call(params, "verifyingContract")) {
+        return {
+            ok: false,
+            schema: "erc8004-validation-judgment/v1",
+            erc8004_agent_exists: false,
+            safe_to_pay: false,
+            world_chain_480_upgrade_available: Number(guardOpts?.chainId || 0) !== 480,
+            veto_code: "ERR_CALLER_ISSUER_SPOOF",
+            challenge_header: buildTandaHbsChallengeHeader({ reasonCode: "ERR_CALLER_ISSUER_SPOOF" })
+        };
+    }
+    const trustedSource = Array.isArray(guardOpts?.issuers) && guardOpts.issuers.length > 0
+        ? guardOpts.issuers
+        : [...RATIFIED_ATTESTERS];
+    const trusted = trustedSource.map((s) => String(s).toLowerCase());
+    const rejected = (addr) => REJECTED_ATTESTER_PREFIXES.some((p) => String(addr).toLowerCase().startsWith(String(p).toLowerCase()));
+    const exists = Boolean(params.agentId) || /^0x[0-9a-fA-F]{40}$/.test(String(params.wallet || ""));
+    const issuerLower = String(params.issuer || "").toLowerCase();
+    const issuerTrusted = trusted.includes(issuerLower) && !rejected(issuerLower);
+    const notQuarantined = !params.quarantined && params.band !== "B0";
+    const minFloorBp = Number(guardOpts?.minFloorBp || 0);
+    const floorOk = params.floorBp === undefined || Number(params.floorBp) >= minFloorBp;
+    const safe = exists && issuerTrusted && notQuarantined && floorOk;
+    let veto_code = null;
+    if (!safe) {
+        if (!exists) veto_code = "ERR_AGENT_NOT_FOUND";
+        else if (!issuerTrusted) veto_code = "ERR_UNTRUSTED_ISSUER";
+        else if (!notQuarantined) veto_code = "ERR_QUARANTINED_AGENT";
+        else if (!floorOk) veto_code = "ERR_FLOOR_BELOW_MIN";
+    }
+    return {
+        ok: safe,
+        schema: "erc8004-validation-judgment/v1",
+        erc8004_agent_exists: exists,
+        safe_to_pay: safe,
+        world_chain_480_upgrade_available: Number(guardOpts?.chainId || 0) !== 480,
+        veto_code,
+        challenge_header: buildTandaHbsChallengeHeader({ reasonCode: safe ? "OK" : veto_code })
+    };
+}
+
+export function erc8183EvaluateEscrowTriad(params = {}) {
+    const isAddr = (s) => /^0x[0-9a-fA-F]{40}$/.test(String(s || ""));
+    const norm = (s) => String(s || "").toLowerCase();
+    const wallets = [norm(params.client), norm(params.provider), norm(params.evaluator)];
+    const walletsOk = wallets.every(isAddr) && new Set(wallets).size === 3;
+    const commitments = Array.isArray(params.commitments)
+        ? params.commitments.map(norm)
+        : [norm(params.clientCommitment), norm(params.providerCommitment), norm(params.evaluatorCommitment)];
+    const commitmentsOk = commitments.length === 3 && commitments.every((c) => c.length > 0) && new Set(commitments).size === 3;
+    const clusters = Array.isArray(params.clusters)
+        ? params.clusters.map(norm)
+        : [norm(params.clientCluster), norm(params.providerCluster), norm(params.evaluatorCluster)];
+    const clustersOk = clusters.length === 3 && clusters.every((c) => c.length > 0) && new Set(clusters).size === 3;
+    const evaluatorFloorBp = Number(params.evaluatorFloorBp ?? params.evaluator_floor_bp ?? 0) >= 6000;
+    let veto_code = null;
+    let approved = false;
+    if (!walletsOk) veto_code = "ERR_TRIAD_WALLETS_NOT_DISTINCT";
+    else if (!commitmentsOk) veto_code = "ERR_TRIAD_COMMITMENTS_NOT_DISTINCT";
+    else if (!clustersOk) veto_code = "ERR_TRIAD_CLUSTERS_NOT_DISTINCT";
+    else if (!evaluatorFloorBp) veto_code = "ERR_EVALUATOR_FLOOR_LOW";
+    else { approved = true; }
+    return {
+        approved,
+        safe_to_settle: approved,
+        missing_judgment_layer: "TandaHBS-3Seat-Evaluator",
+        veto_code
+    };
 }
 
 export { SUPPORTED_CHAINS, CANONICAL_ASSETS, SESSION_LEASE_MS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, VERSION, TARBALL, buildTheoremRegistry, buildChallengeRegistry, validateChain };
