@@ -188,3 +188,44 @@ Or use the Python CLI:
   }
 }
 ```
+
+## v3.6.6 Spend-Policy Hooks (Privy, Coinbase AgentKit, AWS Bedrock AgentCore)
+
+Zero dependency spend policy helpers for agent payment gates. Every helper fails closed and returns a TandaHBS challenge header on any veto.
+
+### ERC-8004 agent validation gate
+
+```javascript
+import { erc8004VerifyAgent } from "@tandabill/langgraph-tandahbs-trust-guard";
+
+const judgment = erc8004VerifyAgent(
+  { agentId: "agent-1", wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045", issuer: "0x9a59fd7274084429fa11ea5575c509a7682062b3" },
+  { minFloorBp: 5000 }
+);
+if (!judgment.safe_to_pay) throw new Error(judgment.veto_code);
+```
+
+### ERC-8183 escrow triad settlement gate
+
+```javascript
+import { erc8183EvaluateEscrowTriad } from "@tandabill/langgraph-tandahbs-trust-guard";
+
+const triad = erc8183EvaluateEscrowTriad({
+  client: "0xaaaa...", provider: "0xbbbb...", evaluator: "0xcccc...",
+  clientCommitment: "0x11", providerCommitment: "0x22", evaluatorCommitment: "0x33",
+  clientCluster: "c1", providerCluster: "p1", evaluatorCluster: "e1",
+  evaluatorFloorBp: 6000
+});
+if (!triad.safe_to_settle) throw new Error(triad.veto_code);
+```
+
+### Challenge header for unverified counterparties
+
+```javascript
+import { X_TANDAHBS_CHALLENGE_HEADER, buildTandaHbsChallengeHeader, buildX402V2ResourceQuote } from "@tandabill/langgraph-tandahbs-trust-guard";
+
+const quote = buildX402V2ResourceQuote();
+const header = buildTandaHbsChallengeHeader({ reasonCode: "ERR_COUNTERPARTY_UNVERIFIED" });
+```
+
+Each quote prices a single call at 0.01 USDC with no TANDA conversion and est_ms 1900. Attach X_TANDAHBS_CHALLENGE_HEADER ("X-TandaHBS-Challenge") to any gated request.

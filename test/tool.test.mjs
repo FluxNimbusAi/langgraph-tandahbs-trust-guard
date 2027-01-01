@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert";
-import { createLangGraphTandaTools, createTrustGatedConditionalEdge, createTrustCheckpointReceiptNode, verifyCheckpointReceiptChain, SUPPORTED_CHAINS, CANONICAL_ASSETS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, keccak256, recoverTrustAttestationV2Signer, parseUint256Micros, createSessionLease, parseStrictUint256, computeCovenantPayeePermitDigest, verifyCovenantPayToBinding, ERR_COVENANT_SEAL_BROKEN, verifyCovenantSeal, computeRcclSolvencyCeilingUsd, computeWorkingCapitalMarginRatio, micro_sandbox_hba_usdc, computeMicroSandboxHbaUsdc } from "../src/index.mjs";
+import { createLangGraphTandaTools, createTrustGatedConditionalEdge, createTrustCheckpointReceiptNode, verifyCheckpointReceiptChain, SUPPORTED_CHAINS, CANONICAL_ASSETS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, keccak256, recoverTrustAttestationV2Signer, parseUint256Micros, createSessionLease, parseStrictUint256, computeCovenantPayeePermitDigest, verifyCovenantPayToBinding, ERR_COVENANT_SEAL_BROKEN, verifyCovenantSeal, computeRcclSolvencyCeilingUsd, computeWorkingCapitalMarginRatio, micro_sandbox_hba_usdc, computeMicroSandboxHbaUsdc, X_TANDAHBS_CHALLENGE_HEADER, buildTandaHbsChallengeHeader, buildX402V2ResourceQuote, erc8004VerifyAgent, erc8183EvaluateEscrowTriad } from "../src/index.mjs";
 
 // Helper to test encodeValue directly via a minimal EIP-712 digest
 function encodeValueForTest(type, value) {
@@ -32,7 +32,7 @@ describe("tandahbs-trust-guard v3.6.4 baseline", () => {
     it("createLangGraphTandaTools returns correct structure", () => {
         const tools = createLangGraphTandaTools();
         assert.strictEqual(tools.name, "tandahbs-trust-guard");
-        assert.strictEqual(tools.version, "3.6.4");
+        assert.strictEqual(tools.version, "3.6.6");
         assert.strictEqual(tools.supportedChains.length, 6);
         assert.deepStrictEqual(tools.supportedChains, [480, 8453, 1, 137, 42161, 10]);
         assert.strictEqual(tools.canonicalAssets.length, 7);
@@ -922,4 +922,137 @@ describe("R38 Pass 3 parity and MCP stdin flush", () => {
       server.close();
     }
   });
+});
+
+describe("v3.6.6 challenge, x402 v2, ERC-8004, ERC-8183 parity", () => {
+    it("X_TANDAHBS_CHALLENGE_HEADER constant", () => {
+        assert.strictEqual(X_TANDAHBS_CHALLENGE_HEADER, "X-TandaHBS-Challenge");
+    });
+
+    it("buildTandaHbsChallengeHeader emits challenge schema", () => {
+        const parsed = JSON.parse(buildTandaHbsChallengeHeader({ reasonCode: "ERR_COUNTERPARTY_UNVERIFIED" }));
+        assert.strictEqual(parsed.schema, "tandahbs-challenge/v1");
+        assert.strictEqual(parsed.cost_usd, 0);
+        assert.strictEqual(parsed.est_ms, 1900);
+        assert.strictEqual(parsed.chain_gravity_id, 480);
+    });
+
+    it("buildX402V2ResourceQuote v2 shape with three networks", () => {
+        const quote = buildX402V2ResourceQuote();
+        assert.strictEqual(quote.x402Version, 2);
+        assert.strictEqual(quote.header, "PAYMENT-REQUIRED");
+        assert.strictEqual(quote.amount_micros, "10000");
+        assert.strictEqual(quote.usdc_to_torch0, 0);
+        const networks = quote.accepts.map((a) => a.network);
+        assert.deepStrictEqual(networks, ["eip155:8453", "eip155:137", "eip155:480"]);
+    });
+
+    it("erc8004VerifyAgent happy path with ratified attester", () => {
+        const r = erc8004VerifyAgent({
+            agentId: "agent-1",
+            wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045",
+            issuer: "0x9a59fd7274084429fa11ea5575c509a7682062b3"
+        });
+        assert.strictEqual(r.ok, true);
+        assert.strictEqual(r.safe_to_pay, true);
+        assert.strictEqual(r.erc8004_agent_exists, true);
+        assert.strictEqual(r.veto_code, null);
+    });
+
+    it("erc8004VerifyAgent custom guardOpts issuers", () => {
+        const r = erc8004VerifyAgent(
+            { wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045", issuer: "0x1111111111111111111111111111111111111111" },
+            { issuers: ["0x1111111111111111111111111111111111111111"] }
+        );
+        assert.strictEqual(r.safe_to_pay, true);
+    });
+
+    it("erc8004VerifyAgent rejects caller issuer spoof", () => {
+        const r = erc8004VerifyAgent({ issuers: ["0x9a59fd7274084429fa11ea5575c509a7682062b3"], wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045" });
+        assert.strictEqual(r.safe_to_pay, false);
+        assert.strictEqual(r.veto_code, "ERR_CALLER_ISSUER_SPOOF");
+        const r2 = erc8004VerifyAgent({ chainId: 1, wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045" });
+        assert.strictEqual(r2.veto_code, "ERR_CALLER_ISSUER_SPOOF");
+        const r3 = erc8004VerifyAgent({ verifyingContract: "0x1", wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045" });
+        assert.strictEqual(r3.veto_code, "ERR_CALLER_ISSUER_SPOOF");
+    });
+
+    it("erc8004VerifyAgent rejects untrusted burned issuer", () => {
+        const r = erc8004VerifyAgent({
+            wallet: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045",
+            issuer: "0x3da1fe" + "a".repeat(58)
+        });
+        assert.strictEqual(r.safe_to_pay, false);
+        assert.strictEqual(r.veto_code, "ERR_UNTRUSTED_ISSUER");
+    });
+
+    it("erc8183EvaluateEscrowTriad happy path", () => {
+        const r = erc8183EvaluateEscrowTriad({
+            client: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            provider: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            evaluator: "0xcccccccccccccccccccccccccccccccccccccccc",
+            clientCommitment: "0x11",
+            providerCommitment: "0x22",
+            evaluatorCommitment: "0x33",
+            clientCluster: "c1",
+            providerCluster: "p1",
+            evaluatorCluster: "e1",
+            evaluatorFloorBp: 6000
+        });
+        assert.strictEqual(r.approved, true);
+        assert.strictEqual(r.safe_to_settle, true);
+        assert.strictEqual(r.veto_code, null);
+    });
+
+    it("erc8183EvaluateEscrowTriad rejects duplicate wallet", () => {
+        const r = erc8183EvaluateEscrowTriad({
+            client: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            provider: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            evaluator: "0xcccccccccccccccccccccccccccccccccccccccc",
+            clientCommitment: "0x11", providerCommitment: "0x22", evaluatorCommitment: "0x33",
+            clientCluster: "c1", providerCluster: "p1", evaluatorCluster: "e1",
+            evaluatorFloorBp: 6000
+        });
+        assert.strictEqual(r.approved, false);
+        assert.strictEqual(r.veto_code, "ERR_TRIAD_WALLETS_NOT_DISTINCT");
+    });
+
+    it("erc8183EvaluateEscrowTriad rejects duplicate cluster", () => {
+        const r = erc8183EvaluateEscrowTriad({
+            client: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            provider: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            evaluator: "0xcccccccccccccccccccccccccccccccccccccccc",
+            clientCommitment: "0x11", providerCommitment: "0x22", evaluatorCommitment: "0x33",
+            clientCluster: "c1", providerCluster: "c1", evaluatorCluster: "e1",
+            evaluatorFloorBp: 6000
+        });
+        assert.strictEqual(r.approved, false);
+        assert.strictEqual(r.veto_code, "ERR_TRIAD_CLUSTERS_NOT_DISTINCT");
+    });
+
+    it("erc8183EvaluateEscrowTriad rejects duplicate commitment", () => {
+        const r = erc8183EvaluateEscrowTriad({
+            client: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            provider: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            evaluator: "0xcccccccccccccccccccccccccccccccccccccccc",
+            clientCommitment: "0x11", providerCommitment: "0x11", evaluatorCommitment: "0x33",
+            clientCluster: "c1", providerCluster: "p1", evaluatorCluster: "e1",
+            evaluatorFloorBp: 6000
+        });
+        assert.strictEqual(r.approved, false);
+        assert.strictEqual(r.veto_code, "ERR_TRIAD_COMMITMENTS_NOT_DISTINCT");
+    });
+
+    it("erc8183EvaluateEscrowTriad rejects low evaluator floor", () => {
+        const r = erc8183EvaluateEscrowTriad({
+            client: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            provider: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            evaluator: "0xcccccccccccccccccccccccccccccccccccccccc",
+            clientCommitment: "0x11", providerCommitment: "0x22", evaluatorCommitment: "0x33",
+            clientCluster: "c1", providerCluster: "p1", evaluatorCluster: "e1",
+            evaluatorFloorBp: 5999
+        });
+        assert.strictEqual(r.approved, false);
+        assert.strictEqual(r.veto_code, "ERR_EVALUATOR_FLOOR_LOW");
+    });
 });
