@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert";
-import { createLangGraphTandaTools, createTrustGatedConditionalEdge, createTrustCheckpointReceiptNode, verifyCheckpointReceiptChain, SUPPORTED_CHAINS, CANONICAL_ASSETS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, keccak256, recoverTrustAttestationV2Signer, parseUint256Micros, createSessionLease, parseStrictUint256, computeCovenantPayeePermitDigest, verifyCovenantPayToBinding } from "../src/index.mjs";
+import { createLangGraphTandaTools, createTrustGatedConditionalEdge, createTrustCheckpointReceiptNode, verifyCheckpointReceiptChain, SUPPORTED_CHAINS, CANONICAL_ASSETS, MCP_ENDPOINT, REAL_MCP_TOOL_NAMES, keccak256, recoverTrustAttestationV2Signer, parseUint256Micros, createSessionLease, parseStrictUint256, computeCovenantPayeePermitDigest, verifyCovenantPayToBinding, ERR_COVENANT_SEAL_BROKEN, verifyCovenantSeal, computeRcclSolvencyCeilingUsd, computeWorkingCapitalMarginRatio, micro_sandbox_hba_usdc, computeMicroSandboxHbaUsdc } from "../src/index.mjs";
 
 // Helper to test encodeValue directly via a minimal EIP-712 digest
 function encodeValueForTest(type, value) {
@@ -796,4 +799,127 @@ describe("v3.6.4 expiry seconds and covenant binding", () => {
         assert.strictEqual(result.ok, false);
         assert.strictEqual(result.code, "ERR_COVENANT_BYPASS_UNVERIFIED");
     });
+});
+
+describe("R38 Pass 3 parity and MCP stdin flush", () => {
+  const binPath = fileURLToPath(new URL("../bin/tandahbs-mcp.mjs", import.meta.url));
+
+  it("verifyCovenantSeal pass (exact 500 bps, zero gross)", () => {
+    const r1 = verifyCovenantSeal({ epochCovenantHonored: true, grossWldWei: "10000", torch0WldWei: "500" });
+    assert.strictEqual(r1.ok, true);
+    assert.strictEqual(r1.code, "COVENANT_SEAL_OK");
+    assert.strictEqual(r1.torch0_bps, 500);
+
+    const r2 = verifyCovenantSeal({ epochCovenantHonored: true, grossWldWei: "0", torch0WldWei: "0" });
+    assert.strictEqual(r2.ok, true);
+    assert.strictEqual(r2.code, "COVENANT_SEAL_OK");
+  });
+
+  it("verifyCovenantSeal fail (epochCovenantHonored false)", () => {
+    const r = verifyCovenantSeal({ epochCovenantHonored: false, grossWldWei: "10001", torch0WldWei: "500" });
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.code, ERR_COVENANT_SEAL_BROKEN);
+    assert.strictEqual(r.min_required_torch0_wld_wei, "501");
+  });
+
+  it("computeRcclSolvencyCeilingUsd clamps ratioCap and handles edge cases", () => {
+    const r = computeRcclSolvencyCeilingUsd({ historical30dTwapUsd: 1000, ratioCap: 0.99 });
+    assert.strictEqual(r.ratio_cap, 0.8);
+    assert.strictEqual(r.ceiling_usd, 800);
+    assert.strictEqual(r.mark_to_market_extrapolation, false);
+    assert.strictEqual(r.orthogonality, "d(PoT)/d(Spend)==0");
+
+    const r2 = computeRcclSolvencyCeilingUsd({ historical30dTwapUsd: -5 });
+    assert.strictEqual(r2.ceiling_usd, 0);
+  });
+
+  it("computeWorkingCapitalMarginRatio boundary and interpolation", () => {
+    assert.strictEqual(computeWorkingCapitalMarginRatio(0), 1.0);
+    assert.strictEqual(computeWorkingCapitalMarginRatio(1200), 1.0);
+    const mid = computeWorkingCapitalMarginRatio(5600);
+    assert.ok(mid > 0 && mid < 1, `mid=${mid}`);
+    assert.strictEqual(computeWorkingCapitalMarginRatio(10000), 0);
+  });
+
+  it("micro_sandbox_hba_usdc constant values", () => {
+    assert.strictEqual(micro_sandbox_hba_usdc.B1, 10);
+    assert.strictEqual(micro_sandbox_hba_usdc.B2, 25);
+    assert.strictEqual(micro_sandbox_hba_usdc.unbound, 0);
+  });
+
+  it("computeMicroSandboxHbaUsdc bound/unbound/quarantine/degrade logic", () => {
+    // Unbound returns 0 regardless of band
+    assert.strictEqual(computeMicroSandboxHbaUsdc({ previewBand: "B1" }), 0);
+    assert.strictEqual(computeMicroSandboxHbaUsdc({ previewBand: "B2" }), 0);
+
+    // humanVerified binds B1 and B2
+    assert.strictEqual(computeMicroSandboxHbaUsdc({ previewBand: "B1", humanVerified: true }), 10);
+    assert.strictEqual(computeMicroSandboxHbaUsdc({ previewBand: "B2", humanVerified: true }), 25);
+
+    // agentBookVerified binds B1
+    assert.strictEqual(computeMicroSandboxHbaUsdc({ previewBand: "B1", agentBookVerified: true }), 10);
+
+    // kznPasses >= 1 binds B2
+    assert.strictEqual(computeMicroSandboxHbaUsdc({ previewBand: "B2", kznPasses: 1 }), 25);
+
+    // Quarantined returns 0 even when bound
+    assert.strictEqual(computeMicroSandboxHbaUsdc({ previewBand: "B2", humanVerified: true, isQuarantined: true }), 0);
+
+    // Degraded returns 0
+    assert.strictEqual(computeMicroSandboxHbaUsdc({ previewBand: "B1", humanVerified: true, degraded: true }), 0);
+
+    // B3 band always returns 0 even when bound
+    assert.strictEqual(computeMicroSandboxHbaUsdc({ previewBand: "B3", humanVerified: true }), 0);
+  });
+
+  it("bin/tandahbs-mcp.mjs --self-test exits 0 with capabilities", async () => {
+    const child = spawn(process.execPath, [binPath, "--self-test"]);
+    let stdout = "";
+    child.stdout.on("data", (d) => { stdout += d; });
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    assert.strictEqual(code, 0);
+    const result = JSON.parse(stdout.trim());
+    assert.strictEqual(result.ok, true);
+    assert.ok(result.capabilities.includes("verifyCovenantSeal"));
+    assert.ok(result.capabilities.includes("stdin_inflight_flush"));
+  });
+
+  it("bin/tandahbs-mcp.mjs piped stdin flush delivers both responses", async () => {
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => { body += c; });
+      req.on("end", () => {
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: body ? JSON.parse(body).id : null, result: {} }));
+        }, 30);
+      });
+    });
+
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = server.address().port;
+
+    try {
+      const child = spawn(process.execPath, [binPath], {
+        env: { ...process.env, TANDAHBS_MCP_URL: `http://127.0.0.1:${port}` }
+      });
+
+      let stdout = "";
+      child.stdout.on("data", (d) => { stdout += d; });
+
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n");
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }) + "\n");
+      child.stdin.end();
+
+      const code = await new Promise((resolve) => child.on("close", resolve));
+      assert.strictEqual(code, 0);
+
+      const lines = stdout.trim().split("\n").filter(Boolean);
+      const ids = lines.map((l) => JSON.parse(l).id);
+      assert.ok(lines.length >= 2, `expected 2 responses, got ${lines.length}`);
+      assert.deepStrictEqual(ids.slice(0, 2), [1, 2]);
+    } finally {
+      server.close();
+    }
+  });
 });
