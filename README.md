@@ -2,24 +2,24 @@
 
 [![Glama MCP Score](https://glama.ai/mcp/connectors/io.github.FluxNimbusAi/tandahbs-trust-bureau/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.FluxNimbusAi/tandahbs-trust-bureau)
 
-Standalone LangGraph trust guard for TandaHBS v3.6.4. Pure Node 22+ ESM, zero runtime dependencies, optional @langchain/langgraph peer dependency.
+Standalone LangGraph trust guard for TandaHBS v3.6.7. Pure Node 22+ ESM, zero runtime dependencies, optional @langchain/langgraph peer dependency.
 
 ## Install
-### Hardened HTTPS Release Tarball (v3.6.4)
+### Hardened HTTPS Release Tarball (v3.6.7)
 
 For air-gapped or integrity-verified installs, use the signed release tarball:
 
 ```bash
-# 1. Download the immutable v3.6.4 tarball
-curl -fsSL https://github.com/FluxNimbusAi/langgraph-tandahbs-trust-guard/releases/download/v3.6.4/tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz -o tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz
+# 1. Download the immutable v3.6.7 tarball
+curl -fsSL https://github.com/FluxNimbusAi/langgraph-tandahbs-trust-guard/releases/download/v3.6.7/tandabill-langgraph-tandahbs-trust-guard-3.6.7.tgz -o tandabill-langgraph-tandahbs-trust-guard-3.6.7.tgz
 
 # 2. Verify SHA-256 checksum
-sha256sum tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz
-# Expected SHA-256 (18,806 bytes): 7bfa4603801d12aed9339a3118db54e07b3f944d3612754fddad40fa2cb9d0c4
-echo "7bfa4603801d12aed9339a3118db54e07b3f944d3612754fddad40fa2cb9d0c4  tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz" | sha256sum -c
+sha256sum tandabill-langgraph-tandahbs-trust-guard-3.6.7.tgz
+# Expected SHA-256 (19,154 bytes): c0e13afc1532aabc3b70e1af140d8f5059ed358d7870084da10e4be9b8b22238
+echo "c0e13afc1532aabc3b70e1af140d8f5059ed358d7870084da10e4be9b8b22238  tandabill-langgraph-tandahbs-trust-guard-3.6.7.tgz" | sha256sum -c
 
 # 3. Install from local tarball
-npm install ./tandabill-langgraph-tandahbs-trust-guard-3.6.4.tgz
+npm install ./tandabill-langgraph-tandahbs-trust-guard-3.6.7.tgz
 ```
 
 ```bash
@@ -137,7 +137,7 @@ The verifyCheckpointReceiptChain function validates genesis, sequential links, a
 
 MIT
 
-## v3.6.5 Distribution
+## v3.6.7 Distribution
 
 ### npm (via npx)
 
@@ -147,18 +147,13 @@ Live immediately from GitHub (zero tarball URLs):
 npx --yes --package=github:FluxNimbusAi/langgraph-tandahbs-trust-guard tandahbs-mcp
 ```
 
-Once OIDC publisher is linked on npmjs.com:
-
-```bash
-npx --yes @tandabill/langgraph-tandahbs-trust-guard tandahbs-mcp
-```
 
 ### pip (PyPI)
 
 Zero dependencies:
 
 ```bash
-pip install tandahbs-trust-guard
+pip install "git+https://github.com/FluxNimbusAi/langgraph-tandahbs-trust-guard.git@v3.6.7#subdirectory=python"
 ```
 
 ### Desktop Client Configuration
